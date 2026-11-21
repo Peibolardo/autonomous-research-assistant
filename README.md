@@ -2,8 +2,7 @@
 
 An educational, portfolio-ready project that explores how AI agents can research a question, use tools, manage execution, and coordinate with other agents.
 
-> **Project status:** Planning and repository foundation  
-> **Setup instructions:** Forthcoming. The development environment and dependencies have not been configured yet.
+**Project status:** Planning and repository foundation
 
 ## Vision
 
