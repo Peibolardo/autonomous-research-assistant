@@ -122,20 +122,11 @@ Each phase will follow a consistent learning and engineering cycle:
 
 The goal is to understand the agent-engineering fundamentals, not just to use a framework. We will introduce abstractions when they solve a problem we have already encountered. The product scope stays focused while each implemented capability is completed and documented to a portfolio standard.
 
-## Setup
 
-**Coming soon.** This repository currently contains the project overview only. Python environment setup, dependency selection, application structure, and run commands will be added after those decisions are made. No installation commands or dependency claims are provided yet.
+## Current Status & Next Step
 
-## Roadmap
+The project planning and repository foundation are in place. The next milestone is setting up the Python development environment and selecting the project dependencies.
 
-- [x] Define the project vision, scope, and staged learning path.
-- [x] Create the GitHub repository and project README.
-- [ ] Set up the Python development environment and select dependencies.
-- [ ] Establish the modular application structure and FastAPI foundation.
-- [ ] Complete Level 1: Single Agent (Phases 1.1–1.3).
-- [ ] Complete Level 2: Advanced Agent (Phases 2.1–2.3).
-- [ ] Complete Level 3: Multi-Agent Systems (Phases 3.1–3.3).
-- [ ] Document the final architecture, examples, limitations, and portfolio demonstration.
 
 ## Learning and portfolio goals
 
