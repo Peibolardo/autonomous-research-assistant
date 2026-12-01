@@ -2,7 +2,7 @@
 
 An educational, portfolio-ready project that explores how AI agents can research a question, use tools, manage execution, and coordinate with other agents.
 
-**Project status:** Planning and repository foundation
+**Project status:** Phase 1.1.1 foundation implemented. Next up is Phase 1.1.2 — LLM Integration.
 
 ## Vision
 
@@ -23,7 +23,7 @@ As it evolves, the assistant is planned to:
 - Preserve execution and research data in PostgreSQL as persistence is introduced.
 - Expose its capabilities through a FastAPI API with interactive Swagger documentation.
 
-All capabilities below are planned; they are not implemented yet.
+The foundation provides a FastAPI service, interactive Swagger documentation, and a health endpoint. The research capabilities above are planned.
 
 ## Learning roadmap
 
@@ -96,18 +96,19 @@ Model selection, supported capabilities, and model parameters will be configured
 
 ## Technology stack
 
-| Technology | Planned role |
+| Technology | Role |
 | --- | --- |
 | **Python** | Application language and primary learning focus |
 | **FastAPI** | HTTP API and interactive Swagger documentation |
-| **OpenAI API** | LLM interaction and tool calling |
+| **OpenAI API** | Planned LLM interaction and tool calling |
 | **Pydantic** | Data validation and schemas |
 | **LangGraph** | Advanced workflow orchestration, introduced at Level 2 |
-| **PostgreSQL** | Persistence for research and execution data |
+| **PostgreSQL** | Planned persistence for research and execution data |
 | **pytest** | Automated testing |
-| **Docker** | Reproducible runtime and deployment |
+| **Docker** | Planned reproducible runtime and deployment |
+| **Streamlit** | Planned user interface |
 
-The exact versions, package manager, and dependency list will be selected when environment setup begins.
+The runtime dependencies in `pyproject.toml` are FastAPI, Uvicorn, Pydantic, and Pydantic Settings. The development group includes pytest, httpx2 for FastAPI's `TestClient`, Ruff, and mypy. Exact resolved versions are recorded in `uv.lock`.
 
 ## Development approach
 
@@ -122,9 +123,31 @@ Each phase will follow a consistent learning and engineering cycle:
 The goal is to understand the agent-engineering fundamentals, not just to use a framework. We will introduce abstractions when they solve a problem we have already encountered. The product scope stays focused while each implemented capability is completed and documented to a portfolio standard.
 
 
-## Current Status & Next Step
+## Local development
 
-The project planning and repository foundation are in place. The next milestone is setting up the Python development environment and selecting the project dependencies.
+Install Python 3.13 and uv. From the repository root in PowerShell, run:
+
+```powershell
+uv sync --locked
+uv run python -m uvicorn app.main:app --reload
+```
+
+`uv sync --locked` creates the local `.venv` if needed and installs the runtime and development dependencies from `uv.lock`. Pydantic Settings loads optional overrides from a local `.env`. The app starts with defaults, and you can set `APP_NAME`, `APP_VERSION`, or `LOG_LEVEL` as needed.
+
+Open [Swagger UI](http://127.0.0.1:8000/docs) to explore the API. [GET /health](http://127.0.0.1:8000/health) returns HTTP 200 with `{"status":"ok"}`.
+
+Run the development checks from the repository root:
+
+```powershell
+uv run python -m pytest
+uv run ruff check .
+uv run ruff format --check .
+uv run python -m mypy
+```
+
+pytest discovers `tests/test_*.py`. Ruff checks errors, Pyflakes rules, and import ordering (`E`, `F`, `I`), and formats for Python 3.13 with a 100-character line length. mypy checks `app` and `tests` and requires typed function definitions.
+
+On managed Windows systems, use the official Python Install Manager for Python 3.13 if required by application control. The commands above invoke Uvicorn, pytest, and mypy as Python modules, which can help when their standalone launchers are blocked.
 
 
 ## Learning and portfolio goals
