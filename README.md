@@ -1,14 +1,8 @@
 # Autonomous Research Assistant
 
-An educational, portfolio-ready project that explores how AI agents can research a question, use tools, manage execution, and coordinate with other agents.
+An AI-powered research assistant designed to autonomously investigate questions, interact with external tools, retrieve information from multiple sources and generate structured, evidence-based research reports.
 
-**Project status:** Planning and repository foundation
-
-## Vision
-
-Build one research assistant that grows through three deliberate stages: a single tool-using agent, an advanced workflow-driven agent, and finally a coordinated multi-agent system.
-
-The project is designed to make agent engineering understandable through implementation. We will study the underlying ideas before introducing abstractions, and each phase will produce a coherent, testable capability. The scope is intentionally focused: small enough to complement the main project, yet complete enough to demonstrate sound engineering and explain the design in a portfolio or interview.
+The project progressively evolves from a single tool-using agent into an advanced multi-agent system, exploring the fundamentals of Agent Engineering, workflow orchestration and professional Python development.
 
 ## What the project will do
 
@@ -22,8 +16,23 @@ As it evolves, the assistant is planned to:
 - Progress from a single agent loop to stateful workflows and specialized collaborating agents.
 - Preserve execution and research data in PostgreSQL as persistence is introduced.
 - Expose its capabilities through a FastAPI API with interactive Swagger documentation.
+- Provide an interactive research interface through Streamlit in later development phases.
 
-All capabilities below are planned; they are not implemented yet.
+## Learning and portfolio goals
+
+By the end of the roadmap, the project should demonstrate practical understanding of:
+
+- Python application design, typing, asynchronous programming, and testing.
+- LLM integration and function calling.
+- Tool architecture, validation and controlled execution.
+- Autonomous agent loops, state and memory.
+- Advanced workflow orchestration with LangGraph.
+- Human-in-the-loop execution.
+- Multi-agent architectures, delegation and coordination.
+- Agent reliability, evaluation and observability.
+- How to build a focused AI application that is understandable, maintainable, and explainable.
+
+This is a complementary learning project. Its purpose is to deepen Python and agent-engineering skills while producing a functional, clearly documented portfolio example—not to recreate the scale of a full commercial research platform.
 
 ## Learning roadmap
 
@@ -78,36 +87,118 @@ Tool execution will be designed around validation, clear results, error handling
 
 ## Architecture
 
-The application will use a **Python modular monolith**: one application, one repository, and one deployment, with clear internal boundaries. The project will not start as a collection of microservices.
+The application follows a **Python modular monolith architecture**: one backend application, one repository, and clearly separated internal responsibilities. The project will not start as a collection of microservices.
 
 The planned conceptual boundaries are:
 
 - **API:** FastAPI endpoints, request and response models, and Swagger documentation.
 - **Application:** use cases and coordination of research runs.
+- **LLM Integration:** model communication, centralized configuration and capability management.
 - **Agents and orchestration:** agent loops, state, and later LangGraph workflows.
 - **Tools:** tool definitions, registry, validation, execution, and results.
 - **Infrastructure:** OpenAI API integration, PostgreSQL persistence, and external web access.
+- **Presentation:** Swagger UI initially, followed by a dedicated Streamlit interface.
 
-These are design boundaries to grow into as the project needs them, not a folder structure or implementation commitment for the initial repository.
+These are design boundaries that will evolve progressively as the project introduces new capabilities, rather than a fixed folder structure or an implementation commitment for every component from the beginning.
 
 ### Centralized model and capability configuration
 
 Model selection, supported capabilities, and model parameters will be configured centrally. Agent and application logic should request the capabilities they need without embedding model-specific assumptions throughout the code. This keeps model configuration separate from agent behavior and makes capability mismatches easier to handle deliberately.
 
-## Technology stack
+## Technology Stack
 
-| Technology | Planned role |
+| Technology | Version | Role |
+| --- | --- | --- |
+| **Python** | 3.13 | Application language and runtime |
+| **uv** | 0.13.10 | Project, environment and dependency management |
+| **FastAPI** | 0.165.0 | REST API and application framework |
+| **Uvicorn** | — | ASGI server |
+| **Pydantic** | 2.x | Data validation, serialization and schemas |
+| **Pydantic Settings** | 2.x | Centralized application configuration |
+| **Swagger / OpenAPI** | — | Interactive API documentation |
+| **OpenAI API** | Planned | LLM interaction and tool calling |
+| **LangGraph** | Planned | Advanced workflow orchestration, introduced at Level 2 |
+| **PostgreSQL** | Planned | Persistence for research and execution data |
+| **Streamlit** | Planned | Interactive research assistant interface |
+| **pytest** | 9.2.0 | Automated testing |
+| **HTTPX2** | — | API integration testing |
+| **Ruff** | 0.17.6 | Linting and code formatting |
+| **mypy** | 2.4.1 | Static type checking |
+| **Python logging** | Standard library | Centralized application logging |
+| **Docker** | Planned | Reproducible runtime and deployment |
+
+Project dependencies and development tool configurations are managed through `pyproject.toml`. Exact resolved dependency versions are maintained in `uv.lock`, ensuring reproducible development environments.
+
+Technologies marked as planned will be introduced progressively throughout the development roadmap.
+
+## Getting Started
+
+### Prerequisites
+
+- Python 3.13
+- uv
+- Git
+
+### Installation
+
+Clone the repository:
+
+```bash
+git clone https://github.com/Peibolardo/autonomous-research-assistant.git
+cd autonomous-research-assistant
+```
+
+Install the project dependencies:
+
+```bash
+uv sync --locked
+```
+
+uv automatically manages the project's isolated virtual environment (`.venv`) and installs the dependencies defined in `uv.lock`.
+
+### Environment Configuration
+
+Create a local `.env` file using the provided configuration template:
+
+```bash
+cp .env.example .env
+```
+
+For PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Application configuration is centrally managed through Pydantic Settings.
+
+The initial configuration includes:
+
+```dotenv
+APP_NAME="Autonomous Research Assistant"
+APP_VERSION=0.1.0
+LOG_LEVEL=INFO
+```
+
+The application provides default values for these settings, which can be overridden through environment variables.
+
+### Running the Application
+
+Start the FastAPI development server:
+
+```bash
+uv run python -m uvicorn app.main:app --reload
+```
+
+The application is available at `http://localhost:8000`.
+
+| Resource | URL |
 | --- | --- |
-| **Python** | Application language and primary learning focus |
-| **FastAPI** | HTTP API and interactive Swagger documentation |
-| **OpenAI API** | LLM interaction and tool calling |
-| **Pydantic** | Data validation and schemas |
-| **LangGraph** | Advanced workflow orchestration, introduced at Level 2 |
-| **PostgreSQL** | Persistence for research and execution data |
-| **pytest** | Automated testing |
-| **Docker** | Reproducible runtime and deployment |
+| Swagger UI | http://localhost:8000/docs |
+| ReDoc | http://localhost:8000/redoc |
+| Health Check | http://localhost:8000/health |
 
-The exact versions, package manager, and dependency list will be selected when environment setup begins.
+The `--reload` option enables automatic application reloading during development.
 
 ## Development approach
 
@@ -121,25 +212,66 @@ Each phase will follow a consistent learning and engineering cycle:
 
 The goal is to understand the agent-engineering fundamentals, not just to use a framework. We will introduce abstractions when they solve a problem we have already encountered. The product scope stays focused while each implemented capability is completed and documented to a portfolio standard.
 
+## Development & Code Quality
 
-## Current Status & Next Step
+The project incorporates automated testing, linting, formatting and static type checking to maintain code quality, consistency and reliability throughout development.
 
-The project planning and repository foundation are in place. The next milestone is setting up the Python development environment and selecting the project dependencies.
+### Automated Testing — pytest
 
+Execute the complete test suite:
 
-## Learning and portfolio goals
+```bash
+uv run python -m pytest
+```
 
-By the end of the roadmap, the project should demonstrate practical understanding of:
+Execute a specific test file:
 
-- Python application design, typing, asynchronous programming, and testing.
-- LLM integration, tool calling, agent loops, state, and memory.
-- Workflow orchestration and human-in-the-loop controls.
-- Multi-agent delegation, coordination, and result aggregation.
-- Reliability practices such as bounded execution, evaluation, and observability.
-- How to build a focused AI application that is understandable, maintainable, and explainable.
+```bash
+uv run python -m pytest tests/test_health.py
+```
 
-This is a complementary learning project. Its purpose is to deepen Python and agent-engineering skills while producing a functional, clearly documented portfolio example—not to recreate the scale of a full commercial research platform.
+### Linting — Ruff
+
+Analyse the codebase and identify potential issues:
+
+```bash
+uv run ruff check .
+```
+
+Automatically fix supported linting violations:
+
+```bash
+uv run ruff check . --fix
+```
+
+### Code Formatting — Ruff
+
+Apply the project's formatting conventions:
+
+```bash
+uv run ruff format .
+```
+
+Verify formatting without modifying files:
+
+```bash
+uv run ruff format --check .
+```
+
+### Static Type Checking — mypy
+
+Validate type annotations and detect type inconsistencies:
+
+```bash
+uv run python -m mypy
+```
+
+All development tools are configured centrally in `pyproject.toml` and managed as development dependencies through uv.
+
+## Current Development Status
+
+🔄 **Phase 1.1 — LLM Tool Calling**
 
 ---
 
-*This README describes the intended project direction. Implementation details and setup guidance will be updated as each phase is designed and completed.*
+*This project is under active development. Implementation details and setup guidance will be updated as each phase is completed.*
