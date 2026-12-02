@@ -1,4 +1,5 @@
 import logging
+from time import perf_counter
 
 from openai import AsyncOpenAI
 
@@ -26,6 +27,14 @@ class OpenAIClient:
     Token usage and the incomplete reason are included when the API supplies them.
     """
     async def generate(self, request: LLMRequest,) -> LLMResponse:
+
+        start_time = perf_counter()
+
+        self.logger.info(
+            "Starting LLM invocation | model=%s | reasoning_effort=%s",
+            request.config.model,
+            request.config.reasoning_effort,
+        )
 
         response = await self.client.responses.create(
             model=request.config.model,
@@ -66,6 +75,21 @@ class OpenAIClient:
             incomplete_reason=(
                 response.incomplete_details.reason
                 if response.incomplete_details is not None
+                else None
+            ),
+        )
+
+        duration = perf_counter() - start_time
+
+        self.logger.info(
+            "LLM invocation finished | model=%s | status=%s | "
+            "duration=%.2fs | total_tokens=%s",
+            llm_response.model,
+            llm_response.status,
+            duration,
+            (
+                llm_response.usage.total_tokens
+                if llm_response.usage is not None
                 else None
             ),
         )
