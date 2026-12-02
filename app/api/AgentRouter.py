@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends
 
 from app.agents.Agent import Agent
 from app.api.dependencies import get_agent
-from app.models import LLMRequest
-from app.dto import AgentRequest, AgentResponse
+from app.dto.AgentRequest import AgentRequest
+from app.dto.AgentResponse import AgentResponse
 
 logger = logging.getLogger(__name__)
 

@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.lifespan import lifespan
-from app.api.AgentRouter import agent_router
+from app.api.AgentRouter import router as agent_router
 
 configure_logging()
 

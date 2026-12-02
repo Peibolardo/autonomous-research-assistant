@@ -1,7 +1,8 @@
-from app.client import LLMClient
-from app.models import LLMRequest, LLMResponse
-from config import ModelConfig, ModelCapabilities
-from config.registry import ModelCapabilitiesRegistry
+from app.client.LLMClient import LLMClient
+from app.models.LLMRequest import LLMRequest
+from app.models.LLMResponse import LLMResponse
+from app.config.ModelConfig import ModelConfig
+from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 
 import logging
 
@@ -44,4 +45,4 @@ class Agent:
         ],
         )
 
-        return await LLMResponse: self.llm_client.generate(request)
+        return await self.llm_client.generate(request)

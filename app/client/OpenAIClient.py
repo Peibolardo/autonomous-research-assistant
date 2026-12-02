@@ -1,8 +1,10 @@
-from urllib import response
+import logging
 
 from openai import AsyncOpenAI
-import logging
-from app.models import LLMRequest, LLMResponse, TokenUsage
+
+from app.models.LLMRequest import LLMRequest
+from app.models.LLMResponse import LLMResponse
+from app.models.TokenUsage import TokenUsage
 
 class OpenAIClient:
 

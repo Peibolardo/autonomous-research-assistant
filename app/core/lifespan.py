@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from openai import AsyncOpenAI
 
-from app.client import OpenAIClient
-from app.config import ModelConfig, OpenAISettings
-from config.registry import ModelCapabilitiesRegistry
+from app.client.OpenAIClient import OpenAIClient
+from app.config.ModelConfig import ModelConfig
+from app.config.OpenAISettings import OpenAISettings
+from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 
 
 logger = logging.getLogger(__name__)

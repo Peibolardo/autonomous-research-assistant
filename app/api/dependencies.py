@@ -3,8 +3,8 @@ from typing import Annotated, cast
 from fastapi import Depends, Request
 
 from app.agents.Agent import Agent
-from app.client import LLMClient
-from config import ModelConfig
+from app.client.LLMClient import LLMClient
+from app.config.ModelConfig import ModelConfig
 
 """Retrieve the shared LLM client."""
 def get_llm_client(request: Request) -> LLMClient:
