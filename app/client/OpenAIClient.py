@@ -6,11 +6,23 @@ from app.models import LLMRequest, LLMResponse, TokenUsage
 
 class OpenAIClient:
 
+    # Initialize the module logger and keep the injected AsyncOpenAI client.
+    # The application lifespan owns SDK client setup and shutdown.
     def __init__(self, client: AsyncOpenAI):
         self.logger = logging.getLogger(__name__)
-        # Initialize the OpenAI client with the necessary configuration.
         self.client = client
 
+    """
+    Function that sends one asynchronous request to the OpenAI Responses API.
+
+    Sends the input items and maps the model configuration to the API parameters
+    for the model, system instructions, output token limit, and reasoning effort.
+    Uses store=False for caller-managed context and requests encrypted reasoning
+    content so the caller can carry reasoning items into a later request.
+
+    Returns the generated text, original output items, and response metadata.
+    Token usage and the incomplete reason are included when the API supplies them.
+    """
     async def generate(self, request: LLMRequest,) -> LLMResponse:
 
         response = await self.client.responses.create(
@@ -41,7 +53,7 @@ class OpenAIClient:
                 ),
     )
 
-        # Map OpenAI response to LLMResponse
+        # Preserve the original output items for callers that need them in the next request.
         llm_response = LLMResponse(
             id=response.id,
             model=response.model,
