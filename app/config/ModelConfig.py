@@ -3,6 +3,11 @@ from typing import Literal
 from pydantic_settings import SettingsConfigDict, BaseSettings
 from pydantic import Field
 
+
+'''
+Literal type for reasoning effort levels supported by the model. 
+Limits the reasoning effort to one of the predefined levels: "none", "low", "medium", "high", "xhigh", or "max".
+'''
 type ReasoningEffort = Literal[
     "none", "low", "medium", "high", "xhigh", "max"
 ]
