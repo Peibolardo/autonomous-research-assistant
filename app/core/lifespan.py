@@ -9,13 +9,14 @@ from app.client.OpenAIClient import OpenAIClient
 from app.config.ModelConfig import ModelConfig
 from app.config.OpenAISettings import OpenAISettings
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
-from app.tools import ToolRegistry
+from app.tools.ToolExecutor import ToolExecutor
+from app.tools.ToolRegistry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-
     logger.info("Initializing application resources")
     # BaseSettings loads the required API key from the environment or .env.
     openai_settings = OpenAISettings()  # type: ignore[call-arg]
@@ -24,7 +25,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     registry = ModelCapabilitiesRegistry()
     registry.validate_model_config(model_config)
 
-    # Initialize the tool registry and register tools
+    # Initialize the tool registry and register tools.
     tool_registry = ToolRegistry()
     await register_tools(tool_registry)
 
@@ -35,23 +36,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     ) as client:
         app.state.llm_client = OpenAIClient(client)
         app.state.model_config = model_config
+        app.state.tool_registry = tool_registry
+        app.state.tool_executor = ToolExecutor(tool_registry)
 
-        logger.info(
-            "OpenAI client initialized with model %s",
-            model_config.model,
-        )
-
+        logger.info("OpenAI client initialized with model %s", model_config.model)
         yield
-
         logger.info("Shutting down application resources")
 
 
 """
-Function to register tools with the application.
+Register application tools at startup.
 """
-async def register_tools(registry: ToolRegistry):
-    
-    logger.info("Registering tools with the application")
-    # Register your tools here
+async def register_tools(registry: ToolRegistry) -> None:
+    # Register your tools here.
     # Example:
     # registry.register_tool("my_tool", MyTool())
+    pass

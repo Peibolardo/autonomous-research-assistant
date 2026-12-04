@@ -1,9 +1,10 @@
+# Base exception for tool architecture errors.
 class ToolError(Exception):
     pass
 
 
 class ToolNotFoundError(ToolError):
-    pass
+    public_message = "Tool is not registered"
 
 
 class ToolAlreadyRegisteredError(ToolError):
@@ -11,8 +12,8 @@ class ToolAlreadyRegisteredError(ToolError):
 
 
 class ToolValidationError(ToolError):
-    pass
+    public_message = "Invalid tool arguments"
 
 
 class ToolExecutionError(ToolError):
-    pass
+    public_message = "Tool execution failed"
