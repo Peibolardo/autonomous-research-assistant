@@ -11,29 +11,24 @@ MODEL_CAPABILITIES: dict[str, ModelCapabilities] = {
         max_output_tokens=128_000,
         supports_tool_calling=True,
         supports_structured_output=True,
-        supported_reasoning_efforts=(
-            "none", "low", "medium", "high", "xhigh", "max"
-        ),
+        supported_reasoning_efforts=("none", "low", "medium", "high", "xhigh", "max"),
     ),
     "gpt-6.1-terra": ModelCapabilities(
         context_window=1_050_000,
         max_output_tokens=128_000,
         supports_tool_calling=True,
         supports_structured_output=True,
-        supported_reasoning_efforts=(
-            "none", "low", "medium", "high", "xhigh", "max"
-        ),
+        supported_reasoning_efforts=("none", "low", "medium", "high", "xhigh", "max"),
     ),
     "gpt-5.4-mini": ModelCapabilities(
         context_window=400_000,
         max_output_tokens=128_000,
         supports_tool_calling=True,
         supports_structured_output=True,
-        supported_reasoning_efforts=(
-            "none", "low", "medium", "high", "xhigh"
-        ),
+        supported_reasoning_efforts=("none", "low", "medium", "high", "xhigh"),
     ),
 }
+
 
 class ModelCapabilitiesRegistry:
 
@@ -49,9 +44,7 @@ class ModelCapabilitiesRegistry:
             raise ValueError("The configured model name cannot be blank")
 
         if model not in MODEL_CAPABILITIES:
-            raise ValueError(
-                f"No capabilities registered for model '{model}'"
-            )
+            raise ValueError(f"No capabilities registered for model '{model}'")
 
         return MODEL_CAPABILITIES[model]
 
@@ -64,9 +57,7 @@ class ModelCapabilitiesRegistry:
         capabilities = self.get_model_capabilities(config.model)
 
         if config.max_output_tokens > capabilities.max_output_tokens:
-            raise ValueError(
-                "Configured output token limit exceeds model capabilities"
-            )
+            raise ValueError("Configured output token limit exceeds model capabilities")
 
         if config.reasoning_effort not in capabilities.supported_reasoning_efforts:
             raise ValueError(

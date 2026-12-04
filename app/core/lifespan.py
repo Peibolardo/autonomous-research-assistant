@@ -10,15 +10,15 @@ from app.config.ModelConfig import ModelConfig
 from app.config.OpenAISettings import OpenAISettings
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 
-
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-
+    
     logger.info("Initializing application resources")
-    openai_settings = OpenAISettings()
+    # BaseSettings loads the required API key from the environment or .env.
+    openai_settings = OpenAISettings()  # type: ignore[call-arg]
     model_config = ModelConfig()
 
     registry = ModelCapabilitiesRegistry()
@@ -29,7 +29,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         timeout=openai_settings.openai_timeout,
         max_retries=openai_settings.openai_max_retries,
     ) as client:
-
         app.state.llm_client = OpenAIClient(client)
         app.state.model_config = model_config
 

@@ -23,5 +23,7 @@ def get_agent(
     llm_client: Annotated[LLMClient, Depends(get_llm_client)],
     config: Annotated[ModelConfig, Depends(get_model_config)],
 ) -> Agent:
-
-    return Agent(llm_client=llm_client, config=config,)
+    return Agent(
+        llm_client=llm_client,
+        config=config,
+    )

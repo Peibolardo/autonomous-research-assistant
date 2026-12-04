@@ -1,0 +1,85 @@
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from fastapi.testclient import TestClient
+from openai.types.responses import Response
+
+from app.core import lifespan
+from app.main import app
+
+
+@pytest.fixture
+def create_response() -> AsyncMock:
+    return AsyncMock()
+
+
+@pytest.fixture
+def sdk_client(create_response: AsyncMock) -> SimpleNamespace:
+    return SimpleNamespace(responses=SimpleNamespace(create=create_response))
+
+
+@pytest.fixture
+def agent_client(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sdk_client: SimpleNamespace
+) -> Iterator[TestClient]:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "unused-test-key")
+    monkeypatch.setenv("OPENAI_TIMEOUT", "12")
+    monkeypatch.setenv("OPENAI_MAX_RETRIES", "0")
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-6-luna")
+    monkeypatch.setenv("SYSTEM_PROMPT", "Summarize the findings.")
+    monkeypatch.setenv("MAX_OUTPUT_TOKENS", "256")
+    monkeypatch.setenv("REASONING_EFFORT", "low")
+
+    sdk_context = MagicMock()
+    sdk_context.__aenter__.return_value = sdk_client
+    sdk_factory = MagicMock(return_value=sdk_context)
+    monkeypatch.setattr(lifespan, "AsyncOpenAI", sdk_factory)
+
+    with TestClient(app) as client:
+        sdk_factory.assert_called_once_with(api_key="unused-test-key", timeout=12.0, max_retries=0)
+        sdk_context.__aenter__.assert_awaited_once()
+        yield client
+
+    sdk_context.__aexit__.assert_awaited_once()
+
+
+@pytest.fixture
+def completed_response() -> Response:
+    return Response.model_validate(
+        {
+            "id": "resp_test",
+            "model": "gpt-6-luna",
+            "object": "response",
+            "created_at": 0.0,
+            "status": "completed",
+            "parallel_tool_calls": False,
+            "tool_choice": "none",
+            "tools": [],
+            "output": [
+                {
+                    "type": "reasoning",
+                    "id": "rs_test",
+                    "summary": [],
+                    "encrypted_content": "encrypted-context",
+                },
+                {
+                    "type": "message",
+                    "id": "msg_test",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{"type": "output_text", "text": "Test answer", "annotations": []}],
+                },
+            ],
+            "usage": {
+                "input_tokens": 20,
+                "output_tokens": 12,
+                "total_tokens": 32,
+                "input_tokens_details": {"cached_tokens": 8, "cache_write_tokens": 0},
+                "output_tokens_details": {"reasoning_tokens": 4},
+            },
+        }
+    )
