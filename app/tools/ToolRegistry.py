@@ -8,13 +8,22 @@ from app.tools.BaseTool import BaseTool
 type RegisteredTool = BaseTool[Any]
 
 
-# Store tool instances by the names used to look them up.
+'''
+Keep the tool instances available for execution and provide their function
+definitions for model requests.
+'''
 class ToolRegistry:
-    # Start with an empty registry.
+    '''
+    Initialize the registry with no tools. The application registers tools
+    during startup.
+    '''
     def __init__(self) -> None:
         self.tools: dict[str, RegisteredTool] = {}
 
-    # Register the tool under its declared name and reject duplicate entries.
+    '''
+    Register a tool under its declared name. Raise ValueError when the names
+    differ and ToolAlreadyRegisteredError when the name is already in use.
+    '''
     def register_tool(self, name: str, tool: RegisteredTool) -> None:
         if name != tool.name:
             raise ValueError("Registration name must match the tool's declared name")
@@ -23,13 +32,18 @@ class ToolRegistry:
 
         self.tools[name] = tool
 
-    # Look up a registered tool by name and raise ToolNotFoundError if it is missing.
+    '''
+    Return the tool registered under the requested name. Raise ToolNotFoundError
+    when the registry has no matching tool.
+    '''
     def get_tool(self, name: str) -> RegisteredTool:
         if name not in self.tools:
             raise ToolNotFoundError(f"Tool '{name}' is not registered")
 
         return self.tools[name]
 
-    # Build a dictionary of tool definitions keyed by their registered names.
+    '''
+    Return the OpenAI function definitions keyed by registered tool name.
+    '''
     def get_definitions(self) -> dict[str, FunctionToolParam]:
         return {name: tool.get_definition() for name, tool in self.tools.items()}

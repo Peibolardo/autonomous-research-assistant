@@ -1,6 +1,9 @@
 from pydantic import BaseModel, ConfigDict
 
 
-# Base model for tool arguments. Require the declared types and reject extra fields.
+'''
+Define the validation shared by tool parameter models. Require the declared
+types and reject fields outside the schema.
+'''
 class ToolParameters(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
