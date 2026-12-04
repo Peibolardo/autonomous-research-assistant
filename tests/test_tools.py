@@ -7,15 +7,15 @@ from fastapi.testclient import TestClient
 from pydantic import Field, ValidationError
 
 from app.core import lifespan
-from app.dto.ToolCall import ToolCall
-from app.dto.ToolResult import ToolResult
-from app.exceptions.ToolsExceptions import (
+from app.dto.tools.ToolCall import ToolCall
+from app.dto.tools.ToolResult import ToolResult
+from app.exceptions.custom_exceptions.ToolsExceptions import (
     ToolAlreadyRegisteredError,
     ToolExecutionError,
     ToolNotFoundError,
 )
-from app.tools.BaseTool import BaseTool
-from app.tools.parameters.ToolParameters import ToolParameters
+from app.tools.base.BaseTool import BaseTool
+from app.tools.base.ToolParameters import ToolParameters
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
 

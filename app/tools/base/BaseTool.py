@@ -3,7 +3,7 @@ from typing import ClassVar, Literal
 
 from openai.types.responses import FunctionToolParam
 
-from app.tools.parameters.ToolParameters import ToolParameters
+from app.tools.base.ToolParameters import ToolParameters
 
 '''
 Define the shared contract for tools exposed to the model. Subclasses declare

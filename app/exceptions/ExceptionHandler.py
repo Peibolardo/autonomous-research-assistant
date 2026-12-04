@@ -1,7 +1,7 @@
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
 
-from app.exceptions.LLMExceptions import (
+from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMConnectionError,
     LLMError,
     LLMProviderError,

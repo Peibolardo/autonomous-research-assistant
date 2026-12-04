@@ -3,7 +3,7 @@ from time import perf_counter
 
 from openai import APIConnectionError, APIError, AsyncOpenAI, RateLimitError
 
-from app.exceptions.LLMExceptions import LLMConnectionError, LLMProviderError, LLMRateLimitError
+from app.exceptions.custom_exceptions.LLMExceptions import LLMConnectionError, LLMProviderError, LLMRateLimitError
 from app.models.LLMRequest import LLMRequest
 from app.models.LLMResponse import LLMResponse
 from app.models.TokenUsage import TokenUsage

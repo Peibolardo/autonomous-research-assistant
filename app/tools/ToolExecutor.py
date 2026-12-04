@@ -2,9 +2,9 @@ import logging
 
 from pydantic import ValidationError
 
-from app.dto.ToolCall import ToolCall
-from app.dto.ToolResult import ToolResult
-from app.exceptions.ToolsExceptions import (
+from app.dto.tools.ToolCall import ToolCall
+from app.dto.tools.ToolResult import ToolResult
+from app.exceptions.custom_exceptions.ToolsExceptions import (
     ToolExecutionError,
     ToolNotFoundError,
     ToolValidationError,

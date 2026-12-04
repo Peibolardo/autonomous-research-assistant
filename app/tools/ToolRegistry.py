@@ -2,8 +2,8 @@ from typing import Any
 
 from openai.types.responses import FunctionToolParam
 
-from app.exceptions.ToolsExceptions import ToolAlreadyRegisteredError, ToolNotFoundError
-from app.tools.BaseTool import BaseTool
+from app.exceptions.custom_exceptions.ToolsExceptions import ToolAlreadyRegisteredError, ToolNotFoundError
+from app.tools.base.BaseTool import BaseTool
 
 type RegisteredTool = BaseTool[Any]
 

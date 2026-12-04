@@ -1,6 +1,6 @@
 from pydantic import Field
 
-from app.tools.parameters.ToolParameters import ToolParameters
+from app.tools.base.ToolParameters import ToolParameters
 
 
 '''
