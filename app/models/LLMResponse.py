@@ -1,7 +1,8 @@
 from openai.types.responses import ResponseOutputItem
-from pydantic import BaseModel
+from pydantic import BaseModel,Field 
 
 from app.models.TokenUsage import TokenUsage
+from app.dto.tools.ToolCall import ToolCall
 
 """
 LLMResponse is a Pydantic model that represents the response from the LLM (Language Model). It
@@ -13,6 +14,7 @@ contains several fields:
 - output_items: A list of items in the response.
 - usage: The token usage information for the response.
 - incomplete_reason: The reason for the response being incomplete.
+- tool_calls: The list of tools requested by the agent for next iteration.
 """
 class LLMResponse(BaseModel):
     id: str
@@ -25,3 +27,7 @@ class LLMResponse(BaseModel):
     usage: TokenUsage | None
 
     incomplete_reason: str | None = None
+
+    tool_calls: list[ToolCall] = Field(
+        default_factory=list
+    )

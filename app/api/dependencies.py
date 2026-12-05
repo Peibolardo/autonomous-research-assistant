@@ -34,3 +34,10 @@ def get_agent(
         llm_client=llm_client,
         config=config,
     )
+
+def get_tool_registry(request: Request) -> ToolRegistry:
+    return request.app.state.tool_registry
+
+
+def get_tool_executor(request: Request) -> ToolExecutor:
+    return request.app.state.tool_executor

@@ -101,3 +101,7 @@ class OpenAIClient:
         except APIError as exc:
             self.logger.error("LLM provider request failed")
             raise LLMProviderError("LLM provider request failed") from exc
+
+
+    def tool_call_map(tools_calls) -> list[ToolCall]:
+        pass

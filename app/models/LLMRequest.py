@@ -1,5 +1,5 @@
 from openai.types.responses import ResponseInputParam
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.config.ModelConfig import ModelConfig
 
@@ -10,8 +10,13 @@ contains two fields:
 - input: The input parameters for the LLM request.
 """
 class LLMRequest(BaseModel):
+
     config: ModelConfig
 
     # Input items accepted by the OpenAI API may include text, images, or other
     # supported data types.
     input: ResponseInputParam
+
+    tools: list[FunctionToolParam] = Field(
+        default_factory=list
+    )

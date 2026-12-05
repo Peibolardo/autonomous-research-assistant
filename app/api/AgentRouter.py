@@ -1,8 +1,6 @@
 import logging
 from typing import Annotated
-
 from fastapi import APIRouter, Depends
-
 from app.agents.Agent import Agent
 from app.api.dependencies import get_agent
 from app.dto.agents.AgentRequest import AgentRequest
@@ -13,7 +11,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/agent",
 )
-
 
 @router.post("/run", response_model=AgentResponse)
 async def generate(
