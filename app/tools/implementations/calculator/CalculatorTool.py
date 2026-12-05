@@ -1,0 +1,35 @@
+from app.tools.base import BaseTool
+from app.tools.implementations.calculator.CalculatorParameters import CalculatorParameters
+from app.tools.implementations.calculator.CalculatorEvaluator import CalculatorEvaluator
+from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
+
+
+class CalculatorTool(BaseTool):
+
+    def __init__(self):
+
+        #tool_type and strict are class variables defined in BaseTool
+        super().__init__()
+        self.name = "Calculator"
+        self.description = (
+            "Evaluate mathematical expressions and return a numerical result. "
+            "Use this tool for precise calculations, percentages, ratios, "
+            "growth rates, and scientific computations. "
+            "Supports arithmetic operators, exponentiation using **, "
+            "modulo, floor division, parentheses, and the functions "
+            "sqrt, abs, log, log10, exp, sin, cos, and tan. "
+            "Supports the constants pi and e. "
+            "Trigonometric functions use radians."
+        )
+        self.parameters = CalculatorParameters
+
+    async def execute(self, arguments: CalculatorParameters) -> str:
+        try:
+            result = self.evaluator.evaluate(arguments.expression)
+
+            return str(result)
+
+        except (ValueError, ArithmeticError) as exc:
+            raise ToolExecutionError(
+                str(exc)
+            ) from exc

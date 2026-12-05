@@ -11,6 +11,7 @@ from app.config.OpenAISettings import OpenAISettings
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
+from app.tools.implementations.calculator import CalculatorTool
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 Register application tools at startup.
 """
 async def register_tools(registry: ToolRegistry) -> None:
-    # Register your tools here.
-    # Example:
-    # registry.register_tool("my_tool", MyTool())
+
+    registry.register_tool(CalculatorTool())
+
     pass

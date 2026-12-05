@@ -11,6 +11,7 @@ a name, a description, and a Pydantic parameter model, and implement async
 execution that returns text.
 '''
 class BaseTool[ParametersT: ToolParameters](ABC):
+    
     tool_type: ClassVar[Literal["function"]] = "function"
     name: ClassVar[str]
     description: ClassVar[str]
@@ -35,6 +36,6 @@ class BaseTool[ParametersT: ToolParameters](ABC):
             "type": self.tool_type,
             "name": self.name,
             "description": self.description,
-            "parameters": self.parameters.model_json_schema(),
+            "parameters": self.parameters.get_schema(),
             "strict": self.strict,
         }

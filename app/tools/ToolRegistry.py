@@ -5,6 +5,7 @@ from openai.types.responses import FunctionToolParam
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolAlreadyRegisteredError, ToolNotFoundError
 from app.tools.base.BaseTool import BaseTool
 
+# Define a type alias for tools registered in the registry. The type is a BaseTool with any parameter model.
 type RegisteredTool = BaseTool[Any]
 
 
@@ -24,11 +25,15 @@ class ToolRegistry:
     Register a tool under its declared name. Raise ValueError when the names
     differ and ToolAlreadyRegisteredError when the name is already in use.
     '''
-    def register_tool(self, name: str, tool: RegisteredTool) -> None:
-        if name != tool.name:
-            raise ValueError("Registration name must match the tool's declared name")
+    def register_tool(self, tool: RegisteredTool) -> None:
+        name = tool.name
+
         if name in self.tools:
-            raise ToolAlreadyRegisteredError(f"Tool '{name}' is already registered")
+            raise ToolAlreadyRegisteredError(
+                f"Tool '{name}' is already registered"
+            )
+
+        tool.get_definition()
 
         self.tools[name] = tool
 
@@ -45,5 +50,5 @@ class ToolRegistry:
     '''
     Return the OpenAI function definitions keyed by registered tool name.
     '''
-    def get_definitions(self) -> dict[str, FunctionToolParam]:
-        return {name: tool.get_definition() for name, tool in self.tools.items()}
+    def get_definitions(self) -> list[FunctionToolParam]:
+        return [tool.get_definition() for tool in self.tools.values()]
