@@ -266,9 +266,12 @@ uv run python -m mypy
 
 All development tools are configured centrally in `pyproject.toml` and managed as development dependencies through uv.
 
-## Current Development Status
+## 🔄 Current Status
 
-**Phase 1.1 — LLM Tool Calling** is complete. The next roadmap milestone is **Phase 1.2 — Agent Loop**.
+**v1.2 — Agent Loop** *(in progress)*
+ 
+- ✅ v1.1 complete — Connect the model to Python tools | Tool definitions and function calling, parameter schemas, execution and result handling, error cases, and controlled tool access.
+- 🔄 v1.2 in progress — Build the agent execution cycle | Model/tool iteration, action and observation handling, completion decisions, iteration limits, and stopping safely.
 
 ---
 
