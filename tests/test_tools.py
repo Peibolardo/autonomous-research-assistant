@@ -5,6 +5,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import Field, ValidationError
+from tavily import AsyncTavilyClient
 
 from app.core import lifespan
 from app.dto.tools.ToolCall import ToolCall
@@ -89,23 +90,23 @@ class InvalidModelTool(EchoTool):
 @pytest.fixture
 def registry() -> ToolRegistry:
     registry = ToolRegistry()
-    registry.register_tool("echo", EchoTool())
+    registry.register_tool(EchoTool())
     return registry
 
 
 def test_registration_and_duplicate_rejection(registry: ToolRegistry) -> None:
     echo = registry.get_tool("echo")
     batch = BatchTool()
-    registry.register_tool(batch.name, batch)
+    registry.register_tool(batch)
     assert registry.get_tool(batch.name) is batch
 
     with pytest.raises(ToolAlreadyRegisteredError):
-        registry.register_tool(echo.name, EchoTool())
+        registry.register_tool(EchoTool())
 
     assert registry.get_tool(echo.name) is echo
 
-    with pytest.raises(ValueError, match="declared name"):
-        registry.register_tool("alias", batch)
+    with pytest.raises(ToolNotFoundError, match="alias"):
+        registry.get_tool("alias")
 
 
 def test_registry_rejects_unknown_tool(registry: ToolRegistry) -> None:
@@ -115,11 +116,11 @@ def test_registry_rejects_unknown_tool(registry: ToolRegistry) -> None:
 
 def test_generated_definitions(registry: ToolRegistry) -> None:
     batch = BatchTool()
-    registry.register_tool(batch.name, batch)
+    registry.register_tool(batch)
     definitions = registry.get_definitions()
-    assert set(definitions) == {"echo", "batch"}
+    assert [definition["name"] for definition in definitions] == ["echo", "batch"]
 
-    echo = definitions["echo"]
+    echo, batch_definition = definitions
     assert echo["type"] == "function"
     assert echo["name"] == "echo"
     assert echo["description"] == "Repeat text"
@@ -134,7 +135,7 @@ def test_generated_definitions(registry: ToolRegistry) -> None:
     assert echo_properties["repeat"]["minimum"] == 1
     assert echo_properties["repeat"]["maximum"] == 3
 
-    batch_schema = definitions["batch"]["parameters"]
+    batch_schema = batch_definition["parameters"]
     assert batch_schema is not None
     assert batch_schema["additionalProperties"] is False
     assert batch_schema["required"] == ["entries", "separator"]
@@ -154,23 +155,36 @@ def test_generated_definitions(registry: ToolRegistry) -> None:
 
 
 def test_nonstrict_definition_keeps_local_validation(registry: ToolRegistry) -> None:
-    tool = MappingTool()
-    definition = tool.get_definition()
-    assert definition["strict"] is False
-    schema = definition["parameters"]
-    assert schema is not None
-    properties = schema["properties"]
-    assert isinstance(properties, dict)
-    assert properties["entries"]["additionalProperties"] == {"type": "integer"}
-    registry.register_tool(tool.name, tool)
-    call = ToolCall(call_id="call-mapping", name=tool.name, arguments='{"entries":{"example":"1"}}')
+    class NonStrictEchoTool(EchoTool):
+        name = "nonstrict_echo"
+        strict = False
+
+    tool = NonStrictEchoTool()
+    registry.register_tool(tool)
+    assert tool.get_definition()["strict"] is False
+    call = ToolCall(call_id="call-nonstrict", name=tool.name, arguments='{"text":"x","repeat":"1"}')
+
     result = asyncio.run(ToolExecutor(registry).execute_tool(call))
+
     assert result.error == "Invalid tool arguments"
+
+
+def test_registration_rejects_open_object_schema(registry: ToolRegistry) -> None:
+    tool = MappingTool()
+
+    with pytest.raises(ValueError, match="additionalProperties must be false"):
+        registry.register_tool(tool)
+
+    with pytest.raises(ToolNotFoundError, match=tool.name):
+        registry.get_tool(tool.name)
+
+    with pytest.raises(ValidationError):
+        tool.parameters.model_validate({"entries": {"example": "1"}})
 
 
 def test_valid_execution(registry: ToolRegistry) -> None:
     batch = BatchTool()
-    registry.register_tool(batch.name, batch)
+    registry.register_tool(batch)
     call = ToolCall(
         call_id="call-1",
         name=batch.name,
@@ -217,7 +231,7 @@ def test_expected_execution_failure_hides_exception_details(
     registry: ToolRegistry, caplog: pytest.LogCaptureFixture
 ) -> None:
     tool = FailingTool()
-    registry.register_tool(tool.name, tool)
+    registry.register_tool(tool)
     call = ToolCall(call_id="call-4", name=tool.name, arguments='{"text":"x","repeat":1}')
     with caplog.at_level(logging.WARNING):
         result = asyncio.run(ToolExecutor(registry).execute_tool(call))
@@ -237,7 +251,7 @@ def test_expected_execution_failure_hides_exception_details(
 def test_unexpected_errors_propagate(
     registry: ToolRegistry, tool: EchoTool, error: type[Exception]
 ) -> None:
-    registry.register_tool(tool.name, tool)
+    registry.register_tool(tool)
     call = ToolCall(call_id="call-5", name=tool.name, arguments='{"text":"x","repeat":1}')
     with pytest.raises(error):
         asyncio.run(ToolExecutor(registry).execute_tool(call))
@@ -266,8 +280,8 @@ def test_tool_result_rejects_invalid_outcomes(
 def startup_tool(monkeypatch: pytest.MonkeyPatch) -> EchoTool:
     tool = EchoTool()
 
-    async def register_tools(registry: ToolRegistry) -> None:
-        registry.register_tool(tool.name, tool)
+    async def register_tools(registry: ToolRegistry, tavily_client: AsyncTavilyClient) -> None:
+        registry.register_tool(tool)
 
     monkeypatch.setattr(lifespan, "register_tools", register_tools)
     return tool

@@ -27,6 +27,7 @@ def agent_client(
 ) -> Iterator[TestClient]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "unused-test-key")
+    monkeypatch.setenv("TAVILY_API_KEY", "unused-tavily-test-key")
     monkeypatch.setenv("OPENAI_TIMEOUT", "12")
     monkeypatch.setenv("OPENAI_MAX_RETRIES", "0")
     monkeypatch.setenv("OPENAI_MODEL", "gpt-6-luna")
