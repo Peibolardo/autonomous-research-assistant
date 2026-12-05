@@ -4,6 +4,10 @@ An AI-powered research assistant designed to autonomously investigate questions,
 
 The project progressively evolves from a single tool-using agent into an advanced multi-agent system, exploring the fundamentals of Agent Engineering, workflow orchestration and professional Python development.
 
+## Current capabilities
+
+Phase 1.1 implements a FastAPI research endpoint backed by the OpenAI Responses API. The agent can search for sources, retrieve page content, perform calculations, and save a Markdown report. It validates tool arguments, feeds tool results back to the model, and stops when the model answers or the run reaches its iteration limit. Responses include iteration and tool-call counts and token usage when available.
+
 ## What the project will do
 
 As it evolves, the assistant is planned to:
@@ -83,7 +87,7 @@ The first tool set is intentionally small and varied:
 - **Calculator** — perform explicit mathematical calculations.
 - **Document Generation** — turn research findings into a structured report.
 
-Tool execution will be designed around validation, clear results, error handling, and appropriate limits. Specific providers and implementation details will be chosen during the relevant phases.
+Web Search and Web Fetch share a Tavily client. Calculator evaluates bounded arithmetic locally. Document Generation saves UTF-8 Markdown under `app/storage/` and returns file metadata. That directory is ignored by Git.
 
 ## Architecture
 
@@ -116,7 +120,8 @@ Model selection, supported capabilities, and model parameters will be configured
 | **Pydantic** | 2.x | Data validation, serialization and schemas |
 | **Pydantic Settings** | 2.x | Centralized application configuration |
 | **Swagger / OpenAPI** | — | Interactive API documentation |
-| **OpenAI API** | Planned | LLM interaction and tool calling |
+| **OpenAI Responses API** | — | Model interaction and function calling |
+| **Tavily** | — | Web search and page extraction |
 | **LangGraph** | Planned | Advanced workflow orchestration, introduced at Level 2 |
 | **PostgreSQL** | Planned | Persistence for research and execution data |
 | **Streamlit** | Planned | Interactive research assistant interface |
@@ -158,29 +163,14 @@ uv automatically manages the project's isolated virtual environment (`.venv`) an
 
 ### Environment Configuration
 
-Create a local `.env` file using the provided configuration template:
-
-```bash
-cp .env.example .env
-```
-
-For PowerShell:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-Application configuration is centrally managed through Pydantic Settings.
-
-The initial configuration includes:
+Create a local `.env` file in the repository root and supply both provider keys:
 
 ```dotenv
-APP_NAME="Autonomous Research Assistant"
-APP_VERSION=0.1.0
-LOG_LEVEL=INFO
+OPENAI_API_KEY=your-openai-api-key
+TAVILY_API_KEY=your-tavily-api-key
 ```
 
-The application provides default values for these settings, which can be overridden through environment variables.
+Pydantic Settings also accepts optional environment overrides such as `APP_NAME`, `APP_VERSION`, `LOG_LEVEL`, `OPENAI_MODEL`, `SYSTEM_PROMPT`, `MAX_OUTPUT_TOKENS`, and `REASONING_EFFORT`.
 
 ### Running the Application
 
@@ -196,9 +186,17 @@ The application is available at `http://localhost:8000`.
 | --- | --- |
 | Swagger UI | http://localhost:8000/docs |
 | ReDoc | http://localhost:8000/redoc |
-| Health Check | http://localhost:8000/health |
+| Run the agent | `POST http://localhost:8000/agent/run` |
 
 The `--reload` option enables automatic application reloading during development.
+
+Send a research request from Swagger UI or with curl:
+
+```bash
+curl -X POST http://localhost:8000/agent/run \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"Find two sources on battery recycling and summarize the findings."}'
+```
 
 ## Development approach
 
@@ -227,7 +225,7 @@ uv run python -m pytest
 Execute a specific test file:
 
 ```bash
-uv run python -m pytest tests/test_health.py
+uv run python -m pytest tests/test_llm_endpoint.py
 ```
 
 ### Linting — Ruff
@@ -270,7 +268,7 @@ All development tools are configured centrally in `pyproject.toml` and managed a
 
 ## Current Development Status
 
-🔄 **Phase 1.1 — LLM Tool Calling**
+**Phase 1.1 — LLM Tool Calling** is complete. The next roadmap milestone is **Phase 1.2 — Agent Loop**.
 
 ---
 

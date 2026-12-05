@@ -1,0 +1,13 @@
+uv run python -m uvicorn app.main:app --reload
+
+uv run python -m pytest tests/test_health.py
+
+uv run python -m pytest
+
+Command	            Responsibility
+ruff check .	    Detect code violations.
+ruff check . --     fix	Automatically fix supported violations.
+ruff format --      check .	Verify formatting.
+ruff format .	    Apply formatting.
+
+uv run python -m mypy

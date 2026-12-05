@@ -1,0 +1,88 @@
+import json
+from unittest.mock import AsyncMock
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from openai.types.responses import Response, ResponseFunctionToolCall
+
+
+def test_agent_returns_generated_response(
+    agent_client: TestClient, create_response: AsyncMock, completed_response: Response
+) -> None:
+    create_response.return_value = completed_response
+
+    response = agent_client.post("/agent/run", json={"message": "Summarize this."})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": "resp_test",
+        "model": "gpt-6-luna",
+        "status": "completed",
+        "content": "Test answer",
+        "usage": {
+            "input_tokens": 20,
+            "output_tokens": 12,
+            "total_tokens": 32,
+            "reasoning_tokens": 4,
+            "cached_tokens": 8,
+        },
+        "iterations": 1,
+        "tool_calls_count": 0,
+        "incomplete_reason": None,
+    }
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    definitions = app.state.tool_registry.get_definitions()
+    assert {definition["name"] for definition in definitions} == {
+        "calculator",
+        "document_generation",
+        "web_fetch",
+        "web_search",
+    }
+    create_response.assert_awaited_once_with(
+        model="gpt-6-luna",
+        instructions="Summarize the findings.",
+        input=[{"role": "user", "content": "Summarize this."}],
+        max_output_tokens=256,
+        reasoning={"effort": "low"},
+        tools=definitions,
+        store=False,
+        include=["reasoning.encrypted_content"],
+    )
+
+
+def test_agent_returns_tool_result_to_model(
+    agent_client: TestClient, create_response: AsyncMock, completed_response: Response
+) -> None:
+    tool_call = ResponseFunctionToolCall(
+        id="fc_calc",
+        type="function_call",
+        call_id="call_calc",
+        name="calculator",
+        arguments='{"expression":"2+2"}',
+    )
+    reasoning_item = completed_response.output[0]
+    tool_response = completed_response.model_copy(update={"output": [reasoning_item, tool_call]})
+    create_response.side_effect = [tool_response, completed_response]
+
+    response = agent_client.post("/agent/run", json={"message": "Calculate 2 + 2."})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["content"] == "Test answer"
+    assert payload["iterations"] == 2
+    assert payload["tool_calls_count"] == 1
+    assert payload["usage"]["total_tokens"] == 64
+    assert create_response.await_count == 2
+
+    next_input = create_response.await_args_list[1].kwargs["input"]
+    assert next_input[0] == {"role": "user", "content": "Calculate 2 + 2."}
+    # Pydantic validates the SDK's iterable summary lazily.
+    replayed_reasoning = next_input[1]
+    assert replayed_reasoning | {"summary": list(replayed_reasoning["summary"])} == (
+        reasoning_item.model_dump(exclude_unset=True)
+    )
+    assert next_input[2] == tool_call.model_dump(exclude_unset=True)
+    assert next_input[3]["type"] == "function_call_output"
+    assert next_input[3]["call_id"] == "call_calc"
+    assert json.loads(next_input[3]["output"]) == {"success": True, "output": "4.0", "error": None}
