@@ -12,6 +12,9 @@ from app.config.OpenAISettings import OpenAISettings
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 from app.config.TavilySettings import TavilySettings
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
+from app.tools.implementations.document_generator.DocumentGeneratorTool import (
+    DocumentGeneratorTool,
+)
 from app.tools.implementations.web_fetch.WebFetchTool import WebFetchTool
 from app.tools.implementations.web_search.WebSearchTool import WebSearchTool
 from app.tools.ToolExecutor import ToolExecutor
@@ -20,7 +23,7 @@ from app.tools.ToolRegistry import ToolRegistry
 logger = logging.getLogger(__name__)
 
 
-'''
+"""
 Initialize both shared SDK clients when FastAPI starts.
 
 AsyncOpenAI is wrapped by OpenAIClient for LLM requests.
@@ -29,7 +32,7 @@ for page extraction.
 
 Publish the LLM client, model configuration, tool registry, and tool
 executor through app.state. Close both SDK clients when the lifespan exits.
-'''
+"""
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Initializing application resources")
@@ -67,11 +70,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.info("Shutting down application resources")
 
 
-'''
+"""
 Register the built-in tools at startup. Inject the shared Tavily client
-into web search and web fetch so both reuse its connection pool.
-'''
+into web search and web fetch so both reuse its connection pool. Document
+generation writes the supplied report to local storage.
+"""
 async def register_tools(registry: ToolRegistry, tavily_client: AsyncTavilyClient) -> None:
     registry.register_tool(CalculatorTool())
     registry.register_tool(WebSearchTool(tavily_client))
     registry.register_tool(WebFetchTool(tavily_client))
+    registry.register_tool(DocumentGeneratorTool())
