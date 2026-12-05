@@ -10,8 +10,9 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
 
 
 class ExceptionHandler:
-    """Use the same JSON error format as the PKB AI service."""
-
+    """
+    Use the same JSON error format as the PKB AI service.
+    """
     @staticmethod
     async def handle_llm_exception(request: Request, exc: LLMError) -> JSONResponse:
         if isinstance(exc, LLMRateLimitError):

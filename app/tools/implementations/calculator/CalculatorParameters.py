@@ -4,7 +4,6 @@ from app.tools.base.ToolParameters import ToolParameters
 
 
 class CalculatorParameters(ToolParameters):
-
     expression: str = Field(
         min_length=1,
         max_length=500,

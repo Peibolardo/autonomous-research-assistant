@@ -3,14 +3,14 @@ import math
 import operator
 from collections.abc import Callable
 
-'''
+"""
 Evaluate real-valued arithmetic by walking Python's abstract syntax tree (AST).
 Only the listed operators, functions, and constants are evaluated. The input
 is parsed as an expression and is never executed as Python code.
-'''
+"""
 class ExpressionEvaluator:
-
     # Bound input size, tree complexity, and the magnitude of intermediate values.
+
     MAX_EXPRESSION_LENGTH = 500
     MAX_NODES = 100
     MAX_DEPTH = 20
@@ -45,11 +45,11 @@ class ExpressionEvaluator:
 
     _CONSTANTS: dict[str, float] = {"pi": math.pi, "e": math.e}
 
-    '''
+    """
     Trim and parse the input, check the tree limits, and return the result.
     Invalid syntax, unsupported expressions, and limit violations raise ValueError.
     Arithmetic errors such as division by zero and overflow propagate to the caller.
-    '''
+    """
     def evaluate(self, expression: str) -> float:
         expression = expression.strip()
 
@@ -67,10 +67,10 @@ class ExpressionEvaluator:
         self._check_tree_limits(tree)
         return self._evaluate_node(tree.body)
 
-    '''
+    """
     Walk the tree iteratively before evaluating it. The node limit counts the
     root and operator nodes. The depth limit uses the root as level one.
-    '''
+    """
     def _check_tree_limits(self, tree: ast.Expression) -> None:
         pending: list[tuple[ast.AST, int]] = [(tree, 1)]
         count = 0
@@ -87,11 +87,11 @@ class ExpressionEvaluator:
 
             pending.extend((child, depth + 1) for child in ast.iter_child_nodes(node))
 
-    '''
+    """
     Resolve a supported node and evaluate its operands recursively. Check the
     exponent before computing a power. Apply the finite-value and magnitude
     limits to every intermediate value and the final result.
-    '''
+    """
     def _evaluate_node(self, node: ast.expr) -> float:
         if isinstance(node, ast.Constant):
             value = node.value
@@ -140,10 +140,10 @@ class ExpressionEvaluator:
 
         return result
 
-    '''
+    """
     Resolve a function from the allowlist by its plain name. Require one
     positional argument. Validate and evaluate that argument before the call.
-    '''
+    """
     def _evaluate_call(self, node: ast.Call) -> float:
         if not isinstance(node.func, ast.Name):
             raise ValueError("Unsupported function call")

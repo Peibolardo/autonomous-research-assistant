@@ -17,9 +17,8 @@ Save supplied Markdown content as a local research document and return its
 metadata. The report can contain sources collected by upstream tools.
 """
 class DocumentGeneratorTool(BaseTool[DocumentGeneratorParameters]):
-
     name = "document_generation"
-    
+
     description = (
         "Create a Markdown document containing research findings. "
         "Use this tool when the research is complete and a structured "
@@ -37,8 +36,10 @@ class DocumentGeneratorTool(BaseTool[DocumentGeneratorParameters]):
     Choose the output directory. Default to the repository's storage folder
     when the caller provides no path.
     """
-    def __init__(self,storage_path: Path | None = None,) -> None:
-
+    def __init__(
+        self,
+        storage_path: Path | None = None,
+    ) -> None:
         super().__init__()
         self.storage_path = storage_path if storage_path is not None else self.STORAGE_DIR
 
@@ -51,7 +52,6 @@ class DocumentGeneratorTool(BaseTool[DocumentGeneratorParameters]):
         self,
         arguments: DocumentGeneratorParameters,
     ) -> str:
-
         document_id = str(uuid4())
         filename = f"{document_id}.md"
 

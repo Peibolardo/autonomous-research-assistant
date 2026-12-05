@@ -6,9 +6,13 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 from openai.types.responses import Response
+from tavily import AsyncTavilyClient
 
 from app.core import lifespan
 from app.main import app
+from app.tools.implementations.document_generator.DocumentGeneratorTool import (
+    DocumentGeneratorTool,
+)
 
 
 @pytest.fixture
@@ -22,8 +26,18 @@ def sdk_client(create_response: AsyncMock) -> SimpleNamespace:
 
 
 @pytest.fixture
+def tavily_client() -> MagicMock:
+    client = MagicMock(spec=AsyncTavilyClient)
+    client.__aenter__.return_value = client
+    return client
+
+
+@pytest.fixture
 def agent_client(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sdk_client: SimpleNamespace
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sdk_client: SimpleNamespace,
+    tavily_client: MagicMock,
 ) -> Iterator[TestClient]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "unused-test-key")
@@ -39,13 +53,19 @@ def agent_client(
     sdk_context.__aenter__.return_value = sdk_client
     sdk_factory = MagicMock(return_value=sdk_context)
     monkeypatch.setattr(lifespan, "AsyncOpenAI", sdk_factory)
+    tavily_factory = MagicMock(return_value=tavily_client)
+    monkeypatch.setattr(lifespan, "AsyncTavilyClient", tavily_factory)
+    monkeypatch.setattr(DocumentGeneratorTool, "STORAGE_DIR", tmp_path / "storage")
 
     with TestClient(app) as client:
         sdk_factory.assert_called_once_with(api_key="unused-test-key", timeout=12.0, max_retries=0)
         sdk_context.__aenter__.assert_awaited_once()
+        tavily_factory.assert_called_once_with(api_key="unused-tavily-test-key")
+        tavily_client.__aenter__.assert_awaited_once()
         yield client
 
     sdk_context.__aexit__.assert_awaited_once()
+    tavily_client.__aexit__.assert_awaited_once_with(None, None, None)
 
 
 @pytest.fixture

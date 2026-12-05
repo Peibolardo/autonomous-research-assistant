@@ -1,13 +1,12 @@
 import asyncio
 import logging
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import Field, ValidationError
-from tavily import AsyncTavilyClient
 
-from app.core import lifespan
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.exceptions.custom_exceptions.ToolsExceptions import (
@@ -17,6 +16,12 @@ from app.exceptions.custom_exceptions.ToolsExceptions import (
 )
 from app.tools.base.BaseTool import BaseTool
 from app.tools.base.ToolParameters import ToolParameters
+from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
+from app.tools.implementations.document_generator.DocumentGeneratorTool import (
+    DocumentGeneratorTool,
+)
+from app.tools.implementations.web_fetch.WebFetchTool import WebFetchTool
+from app.tools.implementations.web_search.WebSearchTool import WebSearchTool
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
 
@@ -276,25 +281,47 @@ def test_tool_result_rejects_invalid_outcomes(
         )
 
 
-@pytest.fixture
-def startup_tool(monkeypatch: pytest.MonkeyPatch) -> EchoTool:
-    tool = EchoTool()
-
-    async def register_tools(registry: ToolRegistry, tavily_client: AsyncTavilyClient) -> None:
-        registry.register_tool(tool)
-
-    monkeypatch.setattr(lifespan, "register_tools", register_tools)
-    return tool
-
-
-def test_lifespan_registers_tools(startup_tool: EchoTool, agent_client: TestClient) -> None:
+def test_lifespan_registers_tools(agent_client: TestClient, tavily_client: MagicMock) -> None:
     app = agent_client.app
     assert isinstance(app, FastAPI)
     registry = app.state.tool_registry
-    executor = app.state.tool_executor
     assert isinstance(registry, ToolRegistry)
-    assert isinstance(executor, ToolExecutor)
-    assert registry.get_tool(startup_tool.name) is startup_tool
+    assert isinstance(app.state.tool_executor, ToolExecutor)
+    assert isinstance(registry.get_tool("calculator"), CalculatorTool)
+    assert isinstance(registry.get_tool("document_generation"), DocumentGeneratorTool)
 
-    call = ToolCall(call_id="startup", name=startup_tool.name, arguments='{"text":"ok","repeat":1}')
-    assert asyncio.run(executor.execute_tool(call)).output == "ok"
+    search = registry.get_tool("web_search")
+    fetch = registry.get_tool("web_fetch")
+    assert isinstance(search, WebSearchTool)
+    assert isinstance(fetch, WebFetchTool)
+    assert search.tavily_client is fetch.tavily_client is tavily_client
+
+
+def test_builtin_function_schemas_use_openai_strict_mode(agent_client: TestClient) -> None:
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    registry = app.state.tool_registry
+    assert isinstance(registry, ToolRegistry)
+    expected_properties = {
+        "calculator": {"expression": "string"},
+        "web_search": {"query": "string", "max_results": "integer"},
+        "web_fetch": {"url": "string"},
+        "document_generation": {"title": "string", "content": "string"},
+    }
+    definitions = registry.get_definitions()
+    assert {definition["name"] for definition in definitions} == expected_properties.keys()
+
+    for definition in definitions:
+        assert definition["type"] == "function"
+        assert definition["strict"] is True
+        schema = definition["parameters"]
+        assert schema is not None
+        assert schema["type"] == "object"
+        assert schema["additionalProperties"] is False
+        properties = expected_properties[definition["name"]]
+        required = schema["required"]
+        actual_properties = schema["properties"]
+        assert isinstance(required, list)
+        assert isinstance(actual_properties, dict)
+        assert set(required) == properties.keys()
+        assert {name: field["type"] for name, field in actual_properties.items()} == properties
