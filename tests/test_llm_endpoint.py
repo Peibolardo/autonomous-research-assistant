@@ -26,22 +26,30 @@ def test_agent_returns_generated_response(
             "reasoning_tokens": 4,
             "cached_tokens": 8,
         },
-        "iterations": 0,
+        "iterations": 1,
         "tool_calls_count": 0,
         "incomplete_reason": None,
     }
     app = agent_client.app
     assert isinstance(app, FastAPI)
+    definitions = app.state.tool_registry.get_definitions()
+    assert {definition["name"] for definition in definitions} == {
+        "calculator",
+        "document_generation",
+        "web_fetch",
+        "web_search",
+    }
     create_response.assert_awaited_once_with(
         model="gpt-6-luna",
         instructions="Summarize the findings.",
         input=[{"role": "user", "content": "Summarize this."}],
         max_output_tokens=256,
         reasoning={"effort": "low"},
-        tools=app.state.tool_registry.get_definitions(),
+        tools=definitions,
         store=False,
         include=["reasoning.encrypted_content"],
     )
+
 
 def test_agent_returns_tool_result_to_model(
     agent_client: TestClient, create_response: AsyncMock, completed_response: Response
@@ -62,7 +70,7 @@ def test_agent_returns_tool_result_to_model(
     assert response.status_code == 200
     payload = response.json()
     assert payload["content"] == "Test answer"
-    assert payload["iterations"] == 1
+    assert payload["iterations"] == 2
     assert payload["tool_calls_count"] == 1
     assert payload["usage"]["total_tokens"] == 64
     assert create_response.await_count == 2

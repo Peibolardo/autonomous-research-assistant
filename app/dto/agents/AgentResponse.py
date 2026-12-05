@@ -10,7 +10,7 @@ Expose the final model response and metrics for the whole agent run.
 - status: Provider status of the final response. A successful agent run returns completed.
 - content: Text produced by the final model response.
 - usage: Combined token usage from the model calls that reported it. None if no call supplied usage.
-- iterations: Zero-based index of the final loop iteration. A response on the first model call returns 0.
+- iterations: Number of model calls made during the run, starting at 1.
 - tool_calls_count: Number of tool calls executed during the run, including failed results.
 - incomplete_reason: Provider reason when available. Defaults to None. The agent
   raises an error for non-completed responses.

@@ -33,7 +33,7 @@ class DocumentGeneratorTool(BaseTool[DocumentGeneratorParameters]):
     STORAGE_DIR = Path(__file__).resolve().parents[3] / "storage"
 
     """
-    Choose the output directory. Default to the repository's storage folder
+    Choose the output directory. Default to the application's storage folder
     when the caller provides no path.
     """
     def __init__(

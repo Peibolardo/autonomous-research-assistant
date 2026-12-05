@@ -73,7 +73,7 @@ class Agent:
         # Get all tools registered
         tools = self.tool_registry.get_definitions()
 
-        for iteration in range(self.max_iterations):
+        for iteration in range(1, self.max_iterations + 1):
 
             self.logger.info("Starting Iteration number %d", iteration)
 
@@ -118,8 +118,15 @@ class Agent:
                     tool_calls_count=tool_calls_count,
                 )
 
+            # Stop before executing tools whose results cannot be sent back to the model.
+            if iteration == self.max_iterations:
+                break
+
             # Replay the output items as request dictionaries, including reasoning items.
-            output_items = [item.model_dump(exclude_unset=True) for item in response.output_items]
+            output_items = [
+                item.model_dump(mode="json", exclude_unset=True)
+                for item in response.output_items
+            ]
             input_items.extend(cast(ResponseInputParam, output_items))
 
             # Execute all requested tools
@@ -134,6 +141,7 @@ class Agent:
 
                 input_items.append(tool_output)
 
+        self.logger.warning("Agent reached its iteration limit of %d", self.max_iterations)
         raise AgentIterationLimitError(
             f"Agent exceeded its limit of {self.max_iterations} iterations."
             )
@@ -160,4 +168,3 @@ class Agent:
             tool_calls_count=tool_calls_count,
             incomplete_reason=response.incomplete_reason,
         )
-
