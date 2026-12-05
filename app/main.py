@@ -7,8 +7,8 @@ from app.api.AgentRouter import router as agent_router
 from app.core.config import settings
 from app.core.lifespan import lifespan
 from app.core.logging import configure_logging
+from app.exceptions.custom_exceptions.LLMExceptions import LLMError
 from app.exceptions.ExceptionHandler import ExceptionHandler
-from app.exceptions.LLMExceptions import LLMError
 
 configure_logging()
 

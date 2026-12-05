@@ -31,7 +31,6 @@ MODEL_CAPABILITIES: dict[str, ModelCapabilities] = {
 
 
 class ModelCapabilitiesRegistry:
-
     """
     Retrieves the context window and maximum completion-token limits for a registered model.
 
@@ -48,12 +47,11 @@ class ModelCapabilitiesRegistry:
 
         return MODEL_CAPABILITIES[model]
 
-    '''
+    """
     Validates the model configuration against the registered capabilities.
     Raises: ValueError if the configuration exceeds the model's capabilities.
-    '''
+    """
     def validate_model_config(self, config: ModelConfig) -> None:
-
         capabilities = self.get_model_capabilities(config.model)
 
         if config.max_output_tokens > capabilities.max_output_tokens:

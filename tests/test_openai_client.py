@@ -11,7 +11,7 @@ from openai.types.responses.response import IncompleteDetails
 
 from app.client.OpenAIClient import OpenAIClient
 from app.config.ModelConfig import ModelConfig
-from app.exceptions.LLMExceptions import (
+from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMConnectionError,
     LLMError,
     LLMProviderError,

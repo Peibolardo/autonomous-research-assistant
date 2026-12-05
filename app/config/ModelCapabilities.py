@@ -1,9 +1,10 @@
 from pydantic import BaseModel, ConfigDict, Field
 
-'''
+"""
 Capabilities of the model used.
-This includes the context window size, maximum output tokens, support for tool calling, support for structured output, and supported reasoning effort levels.
-'''
+This includes the context window size, maximum output tokens, support for tool calling, support
+for structured output, and supported reasoning effort levels.
+"""
 class ModelCapabilities(BaseModel):
     model_config = ConfigDict(frozen=True)
 

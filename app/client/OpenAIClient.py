@@ -3,14 +3,17 @@ from time import perf_counter
 
 from openai import APIConnectionError, APIError, AsyncOpenAI, RateLimitError
 
-from app.exceptions.LLMExceptions import LLMConnectionError, LLMProviderError, LLMRateLimitError
+from app.exceptions.custom_exceptions.LLMExceptions import (
+    LLMConnectionError,
+    LLMProviderError,
+    LLMRateLimitError,
+)
 from app.models.LLMRequest import LLMRequest
 from app.models.LLMResponse import LLMResponse
 from app.models.TokenUsage import TokenUsage
 
 
 class OpenAIClient:
-
     # Initialize the module logger and keep the injected AsyncOpenAI client.
     # The application lifespan owns SDK client setup and shutdown.
     def __init__(self, client: AsyncOpenAI):
@@ -29,7 +32,6 @@ class OpenAIClient:
     Token usage and the incomplete reason are included when the API supplies them.
     """
     async def generate(self, request: LLMRequest) -> LLMResponse:
-
         start_time = perf_counter()
 
         try:
@@ -45,7 +47,6 @@ class OpenAIClient:
                 input=request.input,
                 max_output_tokens=request.config.max_output_tokens,
                 reasoning={"effort": request.config.reasoning_effort},
-
                 # Encrypted reasoning can be reused when storage is disabled.
                 store=False,
                 include=["reasoning.encrypted_content"],

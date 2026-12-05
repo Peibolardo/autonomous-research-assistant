@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from openai import APIConnectionError, APITimeoutError, InternalServerError, RateLimitError
 
-from app.exceptions.LLMExceptions import LLMError
+from app.exceptions.custom_exceptions.LLMExceptions import LLMError
 
 provider_request = httpx2.Request("POST", "https://api.openai.com/v1/responses")
 

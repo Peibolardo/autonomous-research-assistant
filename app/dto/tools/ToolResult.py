@@ -2,11 +2,10 @@ from typing import Self
 
 from pydantic import BaseModel, StrictStr, model_validator
 
-
-'''
+"""
 Record a tool invocation's outcome with its original call ID and tool name.
 Successful calls carry text output. Failed calls carry an error message.
-'''
+"""
 class ToolResult(BaseModel):
     call_id: str
     name: str
@@ -14,10 +13,10 @@ class ToolResult(BaseModel):
     output: StrictStr | None = None
     error: StrictStr | None = None
 
-    '''
+    """
     Check that a successful result contains output and that a failed result
     contains a nonempty error message. Reject a result that contains both.
-    '''
+    """
     @model_validator(mode="after")
     def validate_outcome(self) -> Self:
         if self.success and (self.output is None or self.error is not None):
