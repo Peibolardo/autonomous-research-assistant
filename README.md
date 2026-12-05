@@ -1,14 +1,14 @@
-# Autonomous Research Assistant
+# 🔎 Autonomous Research Assistant
 
 An AI-powered research assistant designed to autonomously investigate questions, interact with external tools, retrieve information from multiple sources and generate structured, evidence-based research reports.
 
 The project progressively evolves from a single tool-using agent into an advanced multi-agent system, exploring the fundamentals of Agent Engineering, workflow orchestration and professional Python development.
 
-## Current capabilities
+## ⚙️ Current capabilities
 
 Phase 1.1 implements a FastAPI research endpoint backed by the OpenAI Responses API. The agent can search for sources, retrieve page content, perform calculations, and save a Markdown report. It validates tool arguments, feeds tool results back to the model, and stops when the model answers or the run reaches its iteration limit. Responses include iteration and tool-call counts and token usage when available.
 
-## What the project will do
+## 🎯 What the project will do
 
 As it evolves, the assistant is planned to:
 
@@ -22,7 +22,7 @@ As it evolves, the assistant is planned to:
 - Expose its capabilities through a FastAPI API with interactive Swagger documentation.
 - Provide an interactive research interface through Streamlit in later development phases.
 
-## Learning and portfolio goals
+## 🗺️ Learning and portfolio goals
 
 By the end of the roadmap, the project should demonstrate practical understanding of:
 
@@ -38,7 +38,7 @@ By the end of the roadmap, the project should demonstrate practical understandin
 
 This is a complementary learning project. Its purpose is to deepen Python and agent-engineering skills while producing a functional, clearly documented portfolio example—not to recreate the scale of a full commercial research platform.
 
-## Learning roadmap
+## 🧭 Learning roadmap
 
 The project is organized into three levels and nine phases. Reliability, evaluation, and tool-safety controls will be introduced as soon as they are relevant, then strengthened as the system becomes more capable.
 
@@ -78,7 +78,7 @@ The project is organized into three levels and nine phases. Reliability, evaluat
 
 **Outcome:** A multi-agent research system that delegates focused work and consolidates the results into one report.
 
-## Initial tools
+## 🧰 Initial tools
 
 The first tool set is intentionally small and varied:
 
@@ -89,7 +89,7 @@ The first tool set is intentionally small and varied:
 
 Web Search and Web Fetch share a Tavily client. Calculator evaluates bounded arithmetic locally. Document Generation saves UTF-8 Markdown under `app/storage/` and returns file metadata. That directory is ignored by Git.
 
-## Architecture
+## 🏗️ Architecture
 
 The application follows a **Python modular monolith architecture**: one backend application, one repository, and clearly separated internal responsibilities. The project will not start as a collection of microservices.
 
@@ -109,7 +109,7 @@ These are design boundaries that will evolve progressively as the project introd
 
 Model selection, supported capabilities, and model parameters will be configured centrally. Agent and application logic should request the capabilities they need without embedding model-specific assumptions throughout the code. This keeps model configuration separate from agent behavior and makes capability mismatches easier to handle deliberately.
 
-## Technology Stack
+## 🛠️ Technology Stack
 
 | Technology | Version | Role |
 | --- | --- | --- |
@@ -136,7 +136,7 @@ Project dependencies and development tool configurations are managed through `py
 
 Technologies marked as planned will be introduced progressively throughout the development roadmap.
 
-## Getting Started
+## 🚀 Getting Started
 
 ### Prerequisites
 
@@ -198,7 +198,7 @@ curl -X POST http://localhost:8000/agent/run \
   -d '{"message":"Find two sources on battery recycling and summarize the findings."}'
 ```
 
-## Development approach
+## 🛠️ Development approach
 
 Each phase will follow a consistent learning and engineering cycle:
 
@@ -210,7 +210,7 @@ Each phase will follow a consistent learning and engineering cycle:
 
 The goal is to understand the agent-engineering fundamentals, not just to use a framework. We will introduce abstractions when they solve a problem we have already encountered. The product scope stays focused while each implemented capability is completed and documented to a portfolio standard.
 
-## Development & Code Quality
+## 🧪 Development & Code Quality
 
 The project incorporates automated testing, linting, formatting and static type checking to maintain code quality, consistency and reliability throughout development.
 
