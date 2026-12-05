@@ -1,7 +1,5 @@
 from typing import Any
-
 from pydantic import BaseModel, ConfigDict
-
 
 '''
 Define the validation shared by tool parameter models. Require the declared

@@ -1,6 +1,5 @@
 import json
 from typing import Any
-
 from httpx import HTTPError
 from tavily import AsyncTavilyClient
 from tavily.errors import (
@@ -9,13 +8,8 @@ from tavily.errors import (
     InvalidAPIKeyError,
     UsageLimitExceededError,
 )
-from tavily.errors import (
-    TimeoutError as TavilyTimeoutError,
-)
-
-from app.exceptions.custom_exceptions.ToolsExceptions import (
-    ToolExecutionError,
-)
+from tavily.errors import (TimeoutError as TavilyTimeoutError)
+from app.exceptions.custom_exceptions.ToolsExceptions import (ToolExecutionError)
 from app.tools.base.BaseTool import BaseTool
 from app.tools.implementations.web_search.WebSearchParameters import WebSearchParameters
 from app.tools.implementations.web_search.WebSearchResult import WebSearchResult
