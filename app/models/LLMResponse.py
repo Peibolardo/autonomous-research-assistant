@@ -1,6 +1,7 @@
 from openai.types.responses import ResponseOutputItem
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from app.dto.tools.ToolCall import ToolCall
 from app.models.TokenUsage import TokenUsage
 
 """
@@ -13,6 +14,7 @@ contains several fields:
 - output_items: A list of items in the response.
 - usage: The token usage information for the response.
 - incomplete_reason: The reason for the response being incomplete.
+- tool_calls: Function calls requested by the model for the agent to execute.
 """
 class LLMResponse(BaseModel):
     id: str
@@ -25,3 +27,5 @@ class LLMResponse(BaseModel):
     usage: TokenUsage | None
 
     incomplete_reason: str | None = None
+
+    tool_calls: list[ToolCall] = Field(default_factory=list)

@@ -70,6 +70,7 @@ def test_generate_maps_response_and_forwards_parameters(
         input=[{"role": "user", "content": "Summarize this."}],
         max_output_tokens=256,
         reasoning={"effort": "low"},
+        tools=[],
         store=False,
         include=["reasoning.encrypted_content"],
     )

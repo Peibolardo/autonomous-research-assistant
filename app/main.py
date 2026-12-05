@@ -7,6 +7,7 @@ from app.api.AgentRouter import router as agent_router
 from app.core.config import settings
 from app.core.lifespan import lifespan
 from app.core.logging import configure_logging
+from app.exceptions.custom_exceptions.AgentExceptions import AgentError
 from app.exceptions.custom_exceptions.LLMExceptions import LLMError
 from app.exceptions.ExceptionHandler import ExceptionHandler
 
@@ -27,6 +28,12 @@ app.include_router(agent_router)
 @app.exception_handler(LLMError)
 async def handle_llm_exception(request: Request, exc: LLMError) -> JSONResponse:
     return await ExceptionHandler.handle_llm_exception(request, exc)
+
+
+# Register the exception handler for failures in the agent loop.
+@app.exception_handler(AgentError)
+async def handle_agent_exception(request: Request, exc: AgentError) -> JSONResponse:
+    return await ExceptionHandler.handle_agent_exception(request, exc)
 
 
 logger.info("Application initialized")

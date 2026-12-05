@@ -49,7 +49,7 @@ class ToolRegistry:
         return self.tools[name]
 
     """
-    Return the OpenAI function definitions in registration order.
+    Return the OpenAI function tool definitions in registration order.
     """
     def get_definitions(self) -> list[FunctionToolParam]:
         return [tool.get_definition() for tool in self.tools.values()]

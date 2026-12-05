@@ -1,17 +1,26 @@
-from openai.types.responses import ResponseInputParam
-from pydantic import BaseModel
+from openai.types.responses import FunctionToolParam, ResponseInputParam
+from pydantic import BaseModel, Field
 
 from app.config.ModelConfig import ModelConfig
 
 """
-LLMRequest is a Pydantic model that represents a request to the LLM (Language Model). It
-contains two fields:
-- config: An instance of ModelConfig that holds the configuration settings for the LLM request.
-- input: The input parameters for the LLM request.
+Represent one model invocation in the agent loop.
+
+- config: Model settings used to build the provider request.
+- input: Ordered Responses API input items. The first call starts with the user
+  message. Follow-up calls can replay prior model output, including reasoning items,
+  and append tool results so the model can continue.
+- tools: Function definitions the model can request, including their parameter schemas.
+  Defaults to an empty list.
 """
 class LLMRequest(BaseModel):
+
     config: ModelConfig
 
     # Input items accepted by the OpenAI API may include text, images, or other
     # supported data types.
     input: ResponseInputParam
+
+    tools: list[FunctionToolParam] = Field(
+        default_factory=list
+    )

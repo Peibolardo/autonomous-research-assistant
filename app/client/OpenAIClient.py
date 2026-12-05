@@ -8,6 +8,7 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMProviderError,
     LLMRateLimitError,
 )
+from app.mappers.ToolMappers import ToolMappers
 from app.models.LLMRequest import LLMRequest
 from app.models.LLMResponse import LLMResponse
 from app.models.TokenUsage import TokenUsage
@@ -23,12 +24,12 @@ class OpenAIClient:
     """
     Function that sends one asynchronous request to the OpenAI Responses API.
 
-    Sends the input items and maps the model configuration to the API parameters
-    for the model, system instructions, output token limit, and reasoning effort.
+    Sends the input items and tool definitions, and maps the model configuration
+    to API parameters for system instructions, output token limit, and reasoning effort.
     Uses store=False for caller-managed context and requests encrypted reasoning
     content so the caller can carry reasoning items into a later request.
 
-    Returns the generated text, original output items, and response metadata.
+    Returns generated text, original output items, requested tool calls, and response metadata.
     Token usage and the incomplete reason are included when the API supplies them.
     """
     async def generate(self, request: LLMRequest) -> LLMResponse:
@@ -47,6 +48,7 @@ class OpenAIClient:
                 input=request.input,
                 max_output_tokens=request.config.max_output_tokens,
                 reasoning={"effort": request.config.reasoning_effort},
+                tools=request.tools,
                 # Encrypted reasoning can be reused when storage is disabled.
                 store=False,
                 include=["reasoning.encrypted_content"],
@@ -76,6 +78,7 @@ class OpenAIClient:
                     if response.incomplete_details is not None
                     else None
                 ),
+                tool_calls=ToolMappers.map_tool_calls(response.output),
             )
 
             duration = perf_counter() - start_time

@@ -5,6 +5,8 @@ from fastapi import Depends, Request
 from app.agents.Agent import Agent
 from app.client.LLMClient import LLMClient
 from app.config.ModelConfig import ModelConfig
+from app.tools.ToolExecutor import ToolExecutor
+from app.tools.ToolRegistry import ToolRegistry
 
 """
 Retrieve the shared LLM client.
@@ -19,18 +21,35 @@ Retrieve the default model configuration.
 def get_model_config(request: Request) -> ModelConfig:
     return cast(ModelConfig, request.app.state.model_config)
 
+
 """
-Retrieve the shared Agent instance.
-This function is used to access an Agent instance that is initialized with the shared LLM client
-and model configuration.
-It uses FastAPI's dependency injection system to provide the Agent instance to API endpoints or
-other components
+Retrieve the tool registry initialized by the application lifespan.
+"""
+def get_tool_registry(request: Request) -> ToolRegistry:
+    return request.app.state.tool_registry
+
+
+"""
+Retrieve the shared executor that uses the application tool registry.
+"""
+def get_tool_executor(request: Request) -> ToolExecutor:
+    return request.app.state.tool_executor
+
+
+"""
+Create an agent for the request using the shared client, model configuration,
+registry, and executor.
 """
 def get_agent(
     llm_client: Annotated[LLMClient, Depends(get_llm_client)],
     config: Annotated[ModelConfig, Depends(get_model_config)],
+    tool_registry: Annotated[ToolRegistry, Depends(get_tool_registry)],
+    tool_executor: Annotated[ToolExecutor, Depends(get_tool_executor)],
+
 ) -> Agent:
     return Agent(
         llm_client=llm_client,
         config=config,
+        tool_registry=tool_registry,
+        tool_executor=tool_executor
     )
