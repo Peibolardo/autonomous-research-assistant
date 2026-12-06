@@ -108,7 +108,7 @@ def test_agent_limits_model_turns_and_skips_tools_on_the_last_turn(
 
     execute_tool = AsyncMock(side_effect=successful_tool)
     monkeypatch.setattr(app.state.tool_executor, "execute_tool", execute_tool)
-    calls = [calculator_call(f"call_{number}", "1+1") for number in range(1, 11)]
+    calls = [calculator_call(f"call_{number}", "1+1") for number in range(1, 4)]
     create_response.side_effect = [
         completed_response.model_copy(update={"output": [call]}) for call in calls
     ]
@@ -116,12 +116,12 @@ def test_agent_limits_model_turns_and_skips_tools_on_the_last_turn(
     response = agent_client.post("/agent/run", json={"message": "Run tools repeatedly."})
 
     assert response.status_code == 422
-    assert response.json() == {"error": "Agent exceeded its limit of 10 iterations."}
-    assert create_response.await_count == 10
+    assert response.json() == {"error": "Agent exceeded its limit of 3 iterations."}
+    assert create_response.await_count == 3
     assert [entry.args[0].call_id for entry in execute_tool.await_args_list] == [
         call.call_id for call in calls[:-1]
     ]
-    assert "Agent reached its iteration limit of 10" in caplog.text
+    assert "Agent reached its iteration limit of 3" in caplog.text
 
 
 def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
@@ -184,10 +184,10 @@ def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
     agent = Agent(
         llm_client=client,
         config=app.state.model_config,
+        agent_config=app.state.agent_config,
         tool_registry=app.state.tool_registry,
         tool_executor=app.state.tool_executor,
     )
-    agent.max_iterations = 3
 
     result = asyncio.run(agent.run("First run"))
     next_result = asyncio.run(agent.run("Second run"))

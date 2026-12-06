@@ -7,6 +7,7 @@ from openai import AsyncOpenAI
 from tavily import AsyncTavilyClient
 
 from app.client.OpenAIClient import OpenAIClient
+from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.config.OpenAISettings import OpenAISettings
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
@@ -30,7 +31,7 @@ AsyncOpenAI is wrapped by OpenAIClient for LLM requests.
 AsyncTavilyClient is shared by WebSearchTool for search and WebFetchTool
 for page extraction.
 
-Publish the LLM client, model configuration, tool registry, and tool
+Publish the LLM client, model and agent configurations, tool registry, and
 executor through app.state. Close both SDK clients when the lifespan exits.
 """
 @asynccontextmanager
@@ -41,6 +42,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     openai_settings = OpenAISettings()  # type: ignore[call-arg]
     tavily_settings = TavilySettings()  # type: ignore[call-arg]
     model_config = ModelConfig()
+    agent_config = AgentConfig()
 
     capabilities_registry = ModelCapabilitiesRegistry()
     capabilities_registry.validate_model_config(model_config)
@@ -60,6 +62,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         app.state.llm_client = OpenAIClient(client)
         app.state.model_config = model_config
+        app.state.agent_config = agent_config
         app.state.tool_registry = tool_registry
         app.state.tool_executor = ToolExecutor(tool_registry)
 

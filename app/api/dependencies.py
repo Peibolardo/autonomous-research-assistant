@@ -4,6 +4,7 @@ from fastapi import Depends, Request
 
 from app.agents.Agent import Agent
 from app.client.LLMClient import LLMClient
+from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
@@ -23,6 +24,13 @@ def get_model_config(request: Request) -> ModelConfig:
 
 
 """
+Retrieve the agent configuration initialized by the application lifespan.
+"""
+def get_agent_config(request: Request) -> AgentConfig:
+    return cast(AgentConfig, request.app.state.agent_config)
+
+
+"""
 Retrieve the tool registry initialized by the application lifespan.
 """
 def get_tool_registry(request: Request) -> ToolRegistry:
@@ -37,12 +45,13 @@ def get_tool_executor(request: Request) -> ToolExecutor:
 
 
 """
-Create an agent for the request using the shared client, model configuration,
-registry, and executor.
+Create an agent for the request using the shared client, model and agent
+configurations, registry, and executor.
 """
 def get_agent(
     llm_client: Annotated[LLMClient, Depends(get_llm_client)],
     config: Annotated[ModelConfig, Depends(get_model_config)],
+    agent_config: Annotated[AgentConfig, Depends(get_agent_config)],
     tool_registry: Annotated[ToolRegistry, Depends(get_tool_registry)],
     tool_executor: Annotated[ToolExecutor, Depends(get_tool_executor)],
 
@@ -50,6 +59,7 @@ def get_agent(
     return Agent(
         llm_client=llm_client,
         config=config,
+        agent_config=agent_config,
         tool_registry=tool_registry,
         tool_executor=tool_executor
     )

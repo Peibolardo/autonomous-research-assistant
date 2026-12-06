@@ -4,6 +4,7 @@ from typing import cast
 from openai.types.responses import ResponseInputParam
 
 from app.client.LLMClient import LLMClient
+from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 from app.dto.agents.AgentResponse import AgentResponse
@@ -12,6 +13,7 @@ from app.exceptions.custom_exceptions.AgentExceptions import (
     AgentIterationLimitError,
 )
 from app.mappers.ToolMappers import ToolMappers
+from app.models.AgentState import AgentState
 from app.models.LLMRequest import LLMRequest
 from app.models.LLMResponse import LLMResponse
 from app.models.TokenUsage import TokenUsage
@@ -24,6 +26,7 @@ class Agent:
         self,
         llm_client: LLMClient,
         config: ModelConfig,
+        agent_config: AgentConfig,
         tool_registry: ToolRegistry,
         tool_executor: ToolExecutor,
     ) -> None:
@@ -32,22 +35,22 @@ class Agent:
         self.logger = logging.getLogger(__name__)
 
         # Initialize the model configuration for the agent.
-        self.config = config
+        self.model_config = config
 
         # Validate the model configuration against the capabilities registry
         # to ensure compatibility.
         registry = ModelCapabilitiesRegistry()
-        registry.validate_model_config(self.config)
+        registry.validate_model_config(self.model_config)
 
         # Initialize the capabilities based on the configured model.
-        self.capabilities = registry.get_model_capabilities(self.config.model)
+        self.capabilities = registry.get_model_capabilities(self.model_config.model)
 
         # Initialize tools executor and registry
         self.tool_registry = tool_registry
         self.tool_executor = tool_executor
 
-        # Set the maximum iterations that the agent can do
-        self.max_iterations = 10
+        # Keep the agent execution limits supplied at startup.
+        self.agent_config = agent_config
 
 
     """
@@ -59,27 +62,30 @@ class Agent:
     """
     async def run(self, message: str) -> AgentResponse:
 
-        input_items: ResponseInputParam = [
-            {
-                "role": "user",
-                "content": message,
-            }
-        ]
-
-        # Initialize the count of usage and tools called
-        accumulated_usage: TokenUsage | None = None
-        tool_calls_count = 0
+        # Initialize the agent state and the count of usage and tools called
+        state = AgentState(
+            input_items=[
+                {
+                    "role": "user",
+                    "content": message,
+                }
+            ]
+        )
 
         # Get all tools registered
         tools = self.tool_registry.get_definitions()
 
-        for iteration in range(1, self.max_iterations + 1):
+        max_iterations = self.agent_config.max_iterations
 
-            self.logger.info("Starting Iteration number %d", iteration)
+        for iteration in range(1, max_iterations + 1):
+
+            state.iteration = iteration
+
+            self.logger.info("Starting Iteration number %d", state.iteration)
 
             request = LLMRequest(
-                config=self.config,
-                input=input_items,
+                config=self.model_config,
+                input=state.input_items,
                 tools=tools,
             )
 
@@ -87,10 +93,7 @@ class Agent:
 
             if response.usage is not None:
 
-                if accumulated_usage is None:
-                    accumulated_usage = TokenUsage()
-
-                accumulated_usage.accumulate(response.usage)
+                state.accumulate_usage(response.usage)
 
             # Validate response status
             if response.status != "completed":
@@ -108,18 +111,16 @@ class Agent:
             if not response.tool_calls:
                 self.logger.info(
                     "Agent completed after %d iterations",
-                    iteration,
+                    state.iteration,
                 )
                 # Build the Agent Response
                 return self.build_agent_response(
                     response=response,
-                    usage=accumulated_usage,
-                    iterations=iteration,
-                    tool_calls_count=tool_calls_count,
+                    state=state
                 )
 
             # Stop before executing tools whose results cannot be sent back to the model.
-            if iteration == self.max_iterations:
+            if state.iteration == max_iterations:
                 break
 
             # Replay the output items as request dictionaries, including reasoning items.
@@ -127,23 +128,23 @@ class Agent:
                 item.model_dump(mode="json", exclude_unset=True)
                 for item in response.output_items
             ]
-            input_items.extend(cast(ResponseInputParam, output_items))
+            state.input_items.extend(cast(ResponseInputParam, output_items))
 
             # Execute all requested tools
             for tool_call in response.tool_calls:
 
                 result = await self.tool_executor.execute_tool(tool_call)
 
-                tool_calls_count += 1
+                state.tool_calls_count += 1
 
                 # Map internal result to an input item
                 tool_output = ToolMappers.map_tool_result(result)
 
-                input_items.append(tool_output)
+                state.input_items.append(tool_output)
 
-        self.logger.warning("Agent reached its iteration limit of %d", self.max_iterations)
+        self.logger.warning("Agent reached its iteration limit of %d", max_iterations)
         raise AgentIterationLimitError(
-            f"Agent exceeded its limit of {self.max_iterations} iterations."
+            f"Agent exceeded its limit of {max_iterations} iterations."
             )
 
     """
@@ -153,9 +154,7 @@ class Agent:
     @staticmethod
     def build_agent_response(
         response: LLMResponse,
-        usage: TokenUsage | None,
-        iterations: int,
-        tool_calls_count: int,
+        state: AgentState,
     ) -> AgentResponse:
 
         return AgentResponse(
@@ -163,8 +162,8 @@ class Agent:
             model=response.model,
             status=response.status,
             content=response.output_text,
-            usage=usage,
-            iterations=iterations,
-            tool_calls_count=tool_calls_count,
+            usage=state.usage,
+            iterations=state.iteration,
+            tool_calls_count=state.tool_calls_count,
             incomplete_reason=response.incomplete_reason,
         )
