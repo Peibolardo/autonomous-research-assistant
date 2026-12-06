@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import cast
 
@@ -11,12 +12,14 @@ from app.dto.agents.AgentResponse import AgentResponse
 from app.exceptions.custom_exceptions.AgentExceptions import (
     AgentExecutionError,
     AgentIterationLimitError,
+    AgentTimeoutError,
+    AgentTokenLimitError,
+    AgentToolCallLimitError,
 )
 from app.mappers.ToolMappers import ToolMappers
 from app.models.AgentState import AgentState
 from app.models.LLMRequest import LLMRequest
 from app.models.LLMResponse import LLMResponse
-from app.models.TokenUsage import TokenUsage
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
 
@@ -53,16 +56,15 @@ class Agent:
         self.agent_config = agent_config
 
 
+
     """
-    Send the user message and available tool definitions to the model.
-    Preserve response items and append tool results for subsequent requests.
-    Accumulate token usage and count executed tools across model calls.
-    Return a summary when the model stops requesting tools. Raise if the model
-    returns a non-completed status or the loop reaches its iteration limit.
+    Create fresh run state and execute the agent within its configured deadline.
+    Translate expiration of that deadline into AgentTimeoutError. Timeouts from
+    underlying operations propagate when the run deadline has not expired.
     """
     async def run(self, message: str) -> AgentResponse:
 
-        # Initialize the agent state and the count of usage and tools called
+        # Initialize the agent state
         state = AgentState(
             input_items=[
                 {
@@ -71,6 +73,39 @@ class Agent:
                 }
             ]
         )
+
+        timeout = asyncio.timeout(
+            self.agent_config.timeout_seconds
+        )
+
+        try:
+            async with timeout:
+                return await self._execute_loop(state)
+
+        except TimeoutError as exc:
+
+            if not timeout.expired():
+                raise
+
+            self.logger.warning(
+                "Agent execution timed out at iteration %d",
+                state.iteration,
+            )
+
+            raise AgentTimeoutError(
+                "Agent execution timed out."
+            ) from exc
+
+
+    """
+    Send the user message and available tool definitions to the model.
+    Preserve response items and append tool results for subsequent requests.
+    Accumulate token usage and count executed tools across model calls.
+    Return a summary when the model stops requesting tools. Raise if the model
+    returns a non-completed status or the loop reaches its iteration limit.
+    Check the remaining token and tool-call budgets before dispatching tools.
+    """
+    async def _execute_loop(self, state: AgentState) -> AgentResponse:
 
         # Get all tools registered
         tools = self.tool_registry.get_definitions()
@@ -91,8 +126,8 @@ class Agent:
 
             response = await self.llm_client.generate(request)
 
+            # Check if receiving the usage
             if response.usage is not None:
-
                 state.accumulate_usage(response.usage)
 
             # Validate response status
@@ -123,6 +158,10 @@ class Agent:
             if state.iteration == max_iterations:
                 break
 
+            # Validate remaining resources.
+            self.validate_remaining_token_budget(state)
+            self.validate_tool_budget(state, len(response.tool_calls))
+
             # Replay the output items as request dictionaries, including reasoning items.
             output_items = [
                 item.model_dump(mode="json", exclude_unset=True)
@@ -147,6 +186,7 @@ class Agent:
             f"Agent exceeded its limit of {max_iterations} iterations."
             )
 
+
     """
     Helper to build AgentResponse DTO
     Combine the final model response with the usage and tool counters from the run.
@@ -167,3 +207,40 @@ class Agent:
             tool_calls_count=state.tool_calls_count,
             incomplete_reason=response.incomplete_reason,
         )
+
+
+    """
+    Check that the entire requested batch fits within the run's tool-call budget.
+    """
+    def validate_tool_budget(
+        self,
+        state: AgentState,
+        requested_calls: int,
+    ) -> None:
+
+        if state.tool_calls_count + requested_calls > self.agent_config.max_tool_calls:
+            raise AgentToolCallLimitError("Maximum tool call budget exceeded.")
+
+
+    """
+    Check whether recorded usage exceeds the run's configured token budget.
+    """
+    def validate_token_budget(self, state: AgentState) -> None:
+
+        if (
+            state.usage is not None
+            and state.usage.total_tokens > self.agent_config.max_total_tokens
+        ):
+            raise AgentTokenLimitError("Maximum token budget exceeded.")
+
+
+    """
+    Require a positive remaining token budget before a turn that needs tool results.
+    """
+    def validate_remaining_token_budget(self, state: AgentState) -> None:
+
+        if (
+            state.usage is not None
+            and state.usage.total_tokens >= self.agent_config.max_total_tokens
+        ):
+            raise AgentTokenLimitError("No remaining token budget.")
