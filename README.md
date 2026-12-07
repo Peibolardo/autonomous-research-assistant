@@ -21,6 +21,7 @@ As it evolves, the assistant is planned to:
 - Preserve execution and research data in PostgreSQL as persistence is introduced.
 - Expose its capabilities through a FastAPI API with interactive Swagger documentation.
 - Provide an interactive research interface through Streamlit in later development phases.
+- - Expose internal tools and consume external capabilities through the Model Context Protocol (MCP).
 
 ## 🗺️ Learning and portfolio goals
 
@@ -30,6 +31,7 @@ By the end of the roadmap, the project should demonstrate practical understandin
 - LLM integration and function calling.
 - Tool architecture, validation and controlled execution.
 - Autonomous agent loops, state and memory.
+- Model Context Protocol (MCP), server and client development, and tool interoperability.
 - Advanced workflow orchestration with LangGraph.
 - Human-in-the-loop execution.
 - Multi-agent architectures, delegation and coordination.
@@ -40,11 +42,11 @@ This is a complementary learning project. Its purpose is to deepen Python and ag
 
 ## 🧭 Learning roadmap
 
-The project is organized into three levels and nine phases. Reliability, evaluation, and tool-safety controls will be introduced as soon as they are relevant, then strengthened as the system becomes more capable.
+The project is organized into three levels and ten phases. Reliability, evaluation, and tool-safety controls will be introduced as soon as they are relevant, then strengthened as the system becomes more capable.
 
 ### Level 1 — Single Agent
 
-**Goal:** Understand and implement the fundamentals of an individual agent before adopting an orchestration framework.
+**Goal:** Understand and implement the fundamentals of an individual agent, including reliable execution, state management and standardized tool interoperability, before adopting an orchestration framework.
 
 | Phase | Focus | Planned learning |
 | --- | --- | --- |
@@ -101,6 +103,7 @@ The planned conceptual boundaries are:
 - **LLM Integration:** model communication, centralized configuration and capability management.
 - **Agents and orchestration:** agent loops, state, and later LangGraph workflows.
 - **Tools:** tool definitions, registry, validation, execution, and results.
+- **MCP Integration:** standardized tool exposure, external tool discovery, client-server communication, and integration with the existing tool execution infrastructure.
 - **Infrastructure:** OpenAI API integration, PostgreSQL persistence, and external web access.
 - **Presentation:** Swagger UI initially, followed by a dedicated Streamlit interface.
 
@@ -109,6 +112,14 @@ These are design boundaries that will evolve progressively as the project introd
 ### Centralized model and capability configuration
 
 Model selection, supported capabilities, and model parameters will be configured centrally. Agent and application logic should request the capabilities they need without embedding model-specific assumptions throughout the code. This keeps model configuration separate from agent behavior and makes capability mismatches easier to handle deliberately.
+
+### Tool interoperability through MCP
+
+The Model Context Protocol (MCP) will be introduced in Phase 1.4 as an additional interface to the existing tool architecture.
+
+The MCP server will expose internal tools by reusing the existing tool registry, parameter validation and execution mechanisms. The MCP client will allow the agent to discover and consume tools provided by external MCP servers.
+
+This approach preserves the modular monolith architecture while enabling interoperability with other AI applications and services.
 
 ## 🛠️ Technology Stack
 
@@ -123,6 +134,7 @@ Model selection, supported capabilities, and model parameters will be configured
 | **Swagger / OpenAPI** | — | Interactive API documentation |
 | **OpenAI Responses API** | — | Model interaction and function calling |
 | **Tavily** | — | Web search and page extraction |
+| **MCP Python SDK** | Planned | MCP server and client development, standardized tool discovery and execution, introduced in Phase 1.4 |
 | **LangGraph** | Planned | Advanced workflow orchestration, introduced at Level 2 |
 | **PostgreSQL** | Planned | Persistence for research and execution data |
 | **Streamlit** | Planned | Interactive research assistant interface |
