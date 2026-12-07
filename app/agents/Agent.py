@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from pathlib import Path
 from typing import cast
 
 from openai.types.responses import ResponseInputParam
@@ -9,12 +10,13 @@ from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 from app.dto.agents.AgentResponse import AgentResponse
+from app.enums.AgentStatus import AgentStatus
+from app.enums.AgentTerminationReason import AgentTerminationReason
 from app.exceptions.custom_exceptions.AgentExceptions import (
     AgentExecutionError,
     AgentIterationLimitError,
     AgentTimeoutError,
     AgentTokenLimitError,
-    AgentToolCallLimitError,
 )
 from app.mappers.ToolMappers import ToolMappers
 from app.models.AgentState import AgentState
@@ -25,6 +27,22 @@ from app.tools.ToolRegistry import ToolRegistry
 
 
 class Agent:
+
+    # Resolve the prompts relative to the application package.
+    PROMPTS_DIR = (
+        Path(__file__).resolve().parent.parent / "prompts"
+    )
+
+    # Give the model one last tool-enabled turn to gather essential information.
+    PRE_SYNTHESIS_PROMPT = (
+        PROMPTS_DIR / "pre_synthesis_prompt.txt"
+    ).read_text(encoding="utf-8").strip()
+
+    # Instructions reserved for the final synthesis call.
+    SYNTHESIS_PROMPT = (
+        PROMPTS_DIR / "synthesis_prompt.txt"
+    ).read_text(encoding="utf-8").strip()
+
     def __init__(
         self,
         llm_client: LLMClient,
@@ -87,6 +105,9 @@ class Agent:
             if not timeout.expired():
                 raise
 
+            state.status = AgentStatus.FAILED
+            state.termination_reason = AgentTerminationReason.TIMEOUT
+
             self.logger.warning(
                 "Agent execution timed out at iteration %d",
                 state.iteration,
@@ -95,40 +116,78 @@ class Agent:
             raise AgentTimeoutError(
                 "Agent execution timed out."
             ) from exc
+        
+        except AgentTokenLimitError:
+
+            state.status = AgentStatus.FAILED
+            state.termination_reason = AgentTerminationReason.TOKEN_LIMIT
+
+            raise
+
+        except AgentIterationLimitError:
+
+            state.status = AgentStatus.FAILED
+            state.termination_reason = AgentTerminationReason.ITERATION_LIMIT
+
+            raise
+
+        except AgentExecutionError:
+
+            state.status = AgentStatus.FAILED
+            state.termination_reason = AgentTerminationReason.LLM_FAILURE
+
+            raise
 
 
     """
     Send the user message and available tool definitions to the model.
     Preserve response items and append tool results for subsequent requests.
     Accumulate token usage and count executed tools across model calls.
-    Return a summary when the model stops requesting tools. Raise if the model
-    returns a non-completed status or the loop reaches its iteration limit.
-    Check the remaining token and tool-call budgets before dispatching tools.
+    Return on natural completion, or use the reserved synthesis call when
+    a tool-call, token, or iteration limit ends tool-enabled execution.
+    Raise if a model response fails or the remaining budget blocks synthesis.
     """
     async def _execute_loop(self, state: AgentState) -> AgentResponse:
+
+        # Reserve one model invocation for final synthesis.
+        execution_limit = self.agent_config.max_iterations - 1
 
         # Get all tools registered
         tools = self.tool_registry.get_definitions()
 
         max_iterations = self.agent_config.max_iterations
 
-        for iteration in range(1, max_iterations + 1):
+        for iteration in range(1, execution_limit + 1):
+
+            self.validate_remaining_token_budget(state)
 
             state.iteration = iteration
 
             self.logger.info("Starting Iteration number %d", state.iteration)
 
+            # Keep per-turn instructions out of the replayed conversation history.
+            input_items = state.input_items.copy()
+
+            # Add the pre-synthesis instruction on the last tool-enabled turn.
+            if state.iteration == execution_limit:
+                input_items.append({
+                    "role": "developer",
+                    "content": self.PRE_SYNTHESIS_PROMPT,
+                })
+
             request = LLMRequest(
                 config=self.model_config,
-                input=state.input_items,
+                input=input_items,
                 tools=tools,
             )
 
             response = await self.llm_client.generate(request)
 
-            # Check if receiving the usage
+            # Add reported usage to the run totals.
             if response.usage is not None:
                 state.accumulate_usage(response.usage)
+
+            self.exceed_token_budget(state)
 
             # Validate response status
             if response.status != "completed":
@@ -142,25 +201,35 @@ class Agent:
                     f"LLM response status: {response.status}"
                 )
 
-            # Successful agent termination
+            # Check natural completion inside the iterations
             if not response.tool_calls:
-                self.logger.info(
-                    "Agent completed after %d iterations",
-                    state.iteration,
+
+                self.logger.info("Agent completed after %d iterations",state.iteration)
+
+                state.status = AgentStatus.COMPLETED
+                state.termination_reason = (
+                    AgentTerminationReason.NATURAL_COMPLETION
                 )
+
                 # Build the Agent Response
                 return self.build_agent_response(
                     response=response,
                     state=state
                 )
 
-            # Stop before executing tools whose results cannot be sent back to the model.
-            if state.iteration == max_iterations:
-                break
+            # Switch to synthesis when the run reaches the reserved token threshold.
+            if self.should_synthesize(state):
+                return await self._synthesize(
+                    state,
+                    AgentTerminationReason.TOKEN_LIMIT,
+                )
 
-            # Validate remaining resources.
-            self.validate_remaining_token_budget(state)
-            self.validate_tool_budget(state, len(response.tool_calls))
+            # Switch to synthesis if the next batch exceeds the remaining tool-call budget.
+            if self.validate_tool_budget(state, len(response.tool_calls)):
+                return await self._synthesize(
+                    state,
+                    AgentTerminationReason.TOOL_CALL_LIMIT,
+                )
 
             # Replay the output items as request dictionaries, including reasoning items.
             output_items = [
@@ -176,15 +245,88 @@ class Agent:
 
                 state.tool_calls_count += 1
 
-                # Map internal result to an input item
+                # Map internal result to an input item for the LLM
                 tool_output = ToolMappers.map_tool_result(result)
 
                 state.input_items.append(tool_output)
 
         self.logger.warning("Agent reached its iteration limit of %d", max_iterations)
-        raise AgentIterationLimitError(
-            f"Agent exceeded its limit of {max_iterations} iterations."
+
+        return await self._synthesize(
+                state,
+                AgentTerminationReason.ITERATION_LIMIT,
             )
+
+
+    """
+    Use the reserved model call to synthesize the gathered information without tools.
+    Record why execution ended and return a partial result if synthesis completes.
+    """
+    async def _synthesize(
+        self,
+        state: AgentState,
+        reason: AgentTerminationReason,
+    ) -> AgentResponse:
+
+        # Validate that synthesis is still possible.
+        self.validate_remaining_token_budget(state)
+
+        if state.iteration >= self.agent_config.max_iterations:
+            raise AgentIterationLimitError(
+                "No remaining iteration for synthesis."
+            )
+
+        # Update execution state.
+        state.status = AgentStatus.SYNTHESIS
+        state.termination_reason = reason
+        state.iteration += 1
+
+        self.logger.info(
+            "Starting synthesis | iteration=%d | reason=%s",
+            state.iteration,
+            reason,
+        )
+
+        # Prepare the synthesis context.
+        input_items = state.input_items.copy()
+
+        input_items.append({
+            "role": "developer",
+            "content": (
+                self.SYNTHESIS_PROMPT
+                + f"\nTermination reason: {reason.value}"
+            ),
+        })
+
+        request = LLMRequest(
+            config=self.model_config,
+            input=input_items,
+            tools=[],
+        )
+
+        response = await self.llm_client.generate(request)
+
+        if response.usage is not None:
+            state.accumulate_usage(response.usage)
+
+        self.exceed_token_budget(state)
+
+        if response.status != "completed":
+            raise AgentExecutionError(
+                f"Synthesis response status: {response.status}"
+            )
+
+        if response.tool_calls:
+            raise AgentExecutionError(
+                "Unexpected tool calls during synthesis."
+            )
+
+        state.status = AgentStatus.PARTIAL
+
+        return self.build_agent_response(
+            response=response,
+            state=state,
+        )
 
 
     """
@@ -200,7 +342,9 @@ class Agent:
         return AgentResponse(
             id=response.id,
             model=response.model,
-            status=response.status,
+            status=state.status,
+            termination_reason=state.termination_reason,
+            llm_status=response.status,
             content=response.output_text,
             usage=state.usage,
             iterations=state.iteration,
@@ -210,22 +354,23 @@ class Agent:
 
 
     """
-    Check that the entire requested batch fits within the run's tool-call budget.
+    Return whether the requested batch exceeds the remaining tool-call budget.
     """
     def validate_tool_budget(
         self,
         state: AgentState,
         requested_calls: int,
-    ) -> None:
+    ) -> bool:
 
-        if state.tool_calls_count + requested_calls > self.agent_config.max_tool_calls:
-            raise AgentToolCallLimitError("Maximum tool call budget exceeded.")
+        return (
+            state.tool_calls_count + requested_calls > self.agent_config.max_tool_calls
+        )
 
 
     """
     Check whether recorded usage exceeds the run's configured token budget.
     """
-    def validate_token_budget(self, state: AgentState) -> None:
+    def exceed_token_budget(self, state: AgentState) -> None:
 
         if (
             state.usage is not None
@@ -235,7 +380,7 @@ class Agent:
 
 
     """
-    Require a positive remaining token budget before a turn that needs tool results.
+    Require a positive remaining token budget before another model call.
     """
     def validate_remaining_token_budget(self, state: AgentState) -> None:
 
@@ -244,3 +389,19 @@ class Agent:
             and state.usage.total_tokens >= self.agent_config.max_total_tokens
         ):
             raise AgentTokenLimitError("No remaining token budget.")
+
+
+    """
+    Check whether usage has reached the threshold for switching to synthesis.
+    """
+    def should_synthesize(self, state: AgentState) -> bool:
+
+        if state.usage is None:
+            return False
+
+        execution_threshold = (
+            self.agent_config.max_total_tokens
+            - self.agent_config.synthesis_token_budget
+        )
+
+        return state.usage.total_tokens >= execution_threshold

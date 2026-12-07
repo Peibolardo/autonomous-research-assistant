@@ -1,7 +1,15 @@
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+"""
+Configure the execution limits for each agent run.
 
+- max_iterations: Maximum number of model calls for the run.
+- max_tool_calls: Maximum number of tool calls the run can execute.
+- max_total_tokens: Total token budget for the run.
+- timeout_seconds: Deadline for the run in seconds.
+- synthesis_token_budget: Token reserve used to decide when to switch to final synthesis.
+"""
 class AgentConfig(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -17,4 +25,8 @@ class AgentConfig(BaseSettings):
     )
     timeout_seconds: float = Field(
         default=120,validation_alias="AGENT_TIMEOUT", gt=0
+    )
+
+    synthesis_token_budget: int = Field(
+        default=25_000, validation_alias="SYNTHEZISE_TOKENS", gt=0,
     )
