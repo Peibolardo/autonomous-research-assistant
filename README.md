@@ -51,8 +51,9 @@ The project is organized into three levels and nine phases. Reliability, evaluat
 | **1.1 — LLM Tool Calling** | Connect the model to Python tools | Tool definitions and function calling, parameter schemas, execution and result handling, error cases, and controlled tool access. |
 | **1.2 — Agent Loop** | Build the agent execution cycle | Model/tool iteration, action and observation handling, completion decisions, iteration limits, and stopping safely. |
 | **1.3 — Agent State & Memory** | Give a run useful context over time | Execution state, conversation context, persistence, and the distinction between short-lived context and longer-term memory. |
+| **1.4 —  Model Context Protocol (MCP)** | Expose and consume tools through a standardized protocol | MCP architecture, JSON-RPC, server and client development, tool discovery, remote tool execution, transport mechanisms, and integration of external tools into the agent.  |
 
-**Outcome:** An independent research agent that can choose tools, use their results, and decide when to finish.
+**Outcome:** An independent, stateful research agent that can choose tools, use their results, manage execution reliably, and expose and consume tools through the Model Context Protocol (MCP).
 
 ### Level 2 — Advanced Agent
 
