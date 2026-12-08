@@ -22,6 +22,7 @@ from app.tools.implementations.document_generator.DocumentGeneratorTool import (
 )
 from app.tools.implementations.web_fetch.WebFetchTool import WebFetchTool
 from app.tools.implementations.web_search.WebSearchTool import WebSearchTool
+from app.tools.ToolBatchExecutor import ToolBatchExecutor
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
 
@@ -325,3 +326,58 @@ def test_builtin_function_schemas_use_openai_strict_mode(agent_client: TestClien
         assert isinstance(actual_properties, dict)
         assert set(required) == properties.keys()
         assert {name: field["type"] for name, field in actual_properties.items()} == properties
+
+
+def test_tool_batch_limits_concurrency_and_preserves_order(
+    registry: ToolRegistry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class ConcurrentEchoTool(EchoTool):
+        name = "concurrent_echo"
+        supports_concurrency = True
+
+    registry.register_tool(ConcurrentEchoTool())
+    executor = ToolExecutor(registry)
+    batch_executor = ToolBatchExecutor(executor)
+
+    async def run_batch() -> None:
+        running: set[str] = set()
+        completed: list[str] = []
+        first_can_finish = asyncio.Event()
+        peak_concurrency = 0
+
+        async def execute(call: ToolCall) -> ToolResult:
+            nonlocal peak_concurrency
+            if call.call_id == "serial":
+                assert not running
+                assert len(completed) == 3
+            if call.call_id == "after":
+                assert "serial" in completed
+
+            running.add(call.call_id)
+            peak_concurrency = max(peak_concurrency, len(running))
+            if call.call_id == "first":
+                await first_can_finish.wait()
+            elif call.call_id == "second":
+                await asyncio.sleep(0)
+                first_can_finish.set()
+            running.remove(call.call_id)
+            completed.append(call.call_id)
+            return ToolResult(call_id=call.call_id, name=call.name, success=True, output="ok")
+
+        monkeypatch.setattr(executor, "execute_tool", execute)
+        calls = [
+            ToolCall(
+                call_id=call_id,
+                name="echo" if call_id == "serial" else "concurrent_echo",
+                arguments='{"text":"x","repeat":1}',
+            )
+            for call_id in ("first", "second", "third", "serial", "after")
+        ]
+
+        results = await asyncio.wait_for(batch_executor.execute_batch(calls, 2), timeout=2)
+
+        assert peak_concurrency == 2
+        assert completed[0] == "second"
+        assert [result.call_id for result in results] == [call.call_id for call in calls]
+
+    asyncio.run(run_batch())

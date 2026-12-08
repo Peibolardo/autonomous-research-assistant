@@ -22,6 +22,8 @@ class CalculatorTool(BaseTool[CalculatorParameters]):
 
     parameters = CalculatorParameters
 
+    supports_concurrency = True
+
     # BaseTool defines the shared tool_type and strict class variables.
     def __init__(self) -> None:
         self.evaluator = ExpressionEvaluator()

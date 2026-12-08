@@ -34,6 +34,8 @@ class WebFetchTool(BaseTool[WebFetchParameters]):
 
     parameters = WebFetchParameters
 
+    supports_concurrency = True
+
     MAX_CONTENT_LENGTH = 20_000
 
     """

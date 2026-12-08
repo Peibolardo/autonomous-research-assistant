@@ -16,6 +16,8 @@ class BaseTool[ParametersT: ToolParameters](ABC):
     description: ClassVar[str]
     parameters: type[ParametersT]
     strict: ClassVar[bool] = True
+    # Opt in only when execution can safely overlap other tool calls.
+    supports_concurrency: bool = False
 
     """
     Run the tool with the validated parameter model and return a text result.

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections import Counter
 from pathlib import Path
 from typing import cast
 
@@ -10,6 +11,7 @@ from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 from app.dto.agents.AgentResponse import AgentResponse
+from app.dto.tools.ToolCall import ToolCall
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
 from app.exceptions.custom_exceptions.AgentExceptions import (
@@ -22,7 +24,9 @@ from app.mappers.AgentMappers import AgentMappers
 from app.mappers.ToolMappers import ToolMappers
 from app.models.AgentState import AgentState
 from app.models.LLMRequest import LLMRequest
+from app.models.ToolBatch import ToolBatch
 from app.policies.AgentExecutionPolicy import AgentExecutionPolicy
+from app.tools.ToolBatchExecutor import ToolBatchExecutor
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
 from app.tools.ToolUtils import ToolUtils
@@ -73,9 +77,9 @@ class Agent:
         # Initialize the capabilities based on the configured model.
         self.capabilities = registry.get_model_capabilities(self.model_config.model)
 
-        # Initialize tools executor and registry
+        # Keep the tool registry and use the shared executor for each admitted batch.
         self.tool_registry = tool_registry
-        self.tool_executor = tool_executor
+        self.tool_batch_executor = ToolBatchExecutor(tool_executor)
 
         # Keep the agent execution limits supplied at startup.
         self.agent_config = agent_config
@@ -144,7 +148,7 @@ class Agent:
     """
     Send the user message and available tool definitions to the model.
     Preserve response items and append tool results for subsequent requests.
-    Accumulate usage, count tool executions, and block calls that exceed the repetition limit.
+    Accumulate usage and execute each admitted tool batch within the configured limits.
     Return on natural completion, or use the reserved synthesis call when
     a tool-call, token, or iteration limit ends tool-enabled execution.
     Raise if a model response fails or the remaining budget blocks synthesis.
@@ -203,13 +207,13 @@ class Agent:
 
             # Validate response status
             if response.status != "completed":
-                self.logger.error("LLM response incomplete or failed | ""status=%s | reason=%s",response.status,response.incomplete_reason)
+                self.logger.error("LLM response incomplete or failed | status=%s | reason=%s",response.status,response.incomplete_reason)
                 raise AgentExecutionError(f"LLM response status: {response.status}")
 
             # Check natural completion inside the iterations
             if not response.tool_calls:
 
-                self.logger.info("Agent completed after %d iterations",state.iteration)
+                self.logger.info("Agent completed after %d iterations", state.iteration)
 
                 state.status = AgentStatus.COMPLETED
                 state.termination_reason = AgentTerminationReason.NATURAL_COMPLETION
@@ -227,36 +231,40 @@ class Agent:
                     AgentTerminationReason.TOKEN_LIMIT,
                 )
 
-            # Switch to synthesis if the next batch exceeds the remaining tool-call budget.
-            if self.execution_policy.exceeds_tool_budget(state, len(response.tool_calls)):
+            batch = self._prepare_tool_batch(state, response.tool_calls)
+
+            # Count only admitted calls toward the execution budget.
+            if self.execution_policy.exceeds_tool_budget(state, len(batch.allowed_calls)):
                 return await self._synthesize(
                     state,
                     AgentTerminationReason.TOOL_CALL_LIMIT,
                 )
 
-            # Replay the output items as request dictionaries, including reasoning items.
+            # Replay the output items before appending their matching tool results.
             output_items = [
                 item.model_dump(mode="json", exclude_unset=True)
                 for item in response.output_items
             ]
             state.input_items.extend(cast(ResponseInputParam, output_items))
 
-            # Execute allowed calls and return a failed result for each blocked repeat.
+            executed_results = await self.tool_batch_executor.execute_batch(
+                batch.allowed_calls, self.agent_config.max_concurrent_tool_calls
+            )
+
+            for tool_call in batch.allowed_calls:
+                state.register_tool_call(ToolUtils.get_tool_fingerprint(tool_call))
+
+            state.tool_calls_count += len(executed_results)
+
+            results_by_call_id = batch.rejected_results | {
+                result.call_id: result for result in executed_results
+            }
+            
             for tool_call in response.tool_calls:
-
-                fingerprint = ToolUtils.get_tool_fingerprint(tool_call)
-
-                # Check number of tool repetitions
-                if self.execution_policy.exceeds_repetition_limit(state, fingerprint):
-                    result = ToolUtils.build_repetition_result(tool_call)
-                    repetition_detected = True
-
-                else:
-                    state.register_tool_call(fingerprint)
-                    state.tool_calls_count += 1
-                    result = await self.tool_executor.execute_tool(tool_call)
-
+                result = results_by_call_id[tool_call.call_id]
                 state.input_items.append(ToolMappers.map_tool_result(result))
+
+            repetition_detected = batch.repetition_detected
 
         self.logger.warning("Agent reached its iteration limit of %d", execution_limit)
 
@@ -325,3 +333,24 @@ class Agent:
             response=response,
             state=state,
         )
+
+    """
+    Admit calls in request order and block repetitions before changing run counters.
+    """
+    def _prepare_tool_batch(self, state: AgentState, tool_calls: list[ToolCall]) -> ToolBatch:
+        batch = ToolBatch()
+        admitted_counts: Counter[str] = Counter()
+
+        for tool_call in tool_calls:
+            fingerprint = ToolUtils.get_tool_fingerprint(tool_call)
+            if self.execution_policy.exceeds_repetition_limit(
+                state, fingerprint, admitted_counts[fingerprint]
+            ):
+                batch.rejected_results[tool_call.call_id] = (
+                    ToolUtils.build_repetition_result(tool_call)
+                )
+            else:
+                batch.allowed_calls.append(tool_call)
+                admitted_counts[fingerprint] += 1
+
+        return batch

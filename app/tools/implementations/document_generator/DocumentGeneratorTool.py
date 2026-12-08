@@ -30,6 +30,8 @@ class DocumentGeneratorTool(BaseTool[DocumentGeneratorParameters]):
 
     parameters = DocumentGeneratorParameters
 
+    supports_concurrency = False
+
     STORAGE_DIR = Path(__file__).resolve().parents[3] / "storage"
 
     """

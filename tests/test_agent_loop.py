@@ -218,6 +218,7 @@ def test_agent_blocks_equivalent_tool_call_and_warns_on_next_turn(
     app = agent_client.app
     assert isinstance(app, FastAPI)
     monkeypatch.setattr(app.state.agent_config, "max_identical_tool_calls", 1)
+    monkeypatch.setattr(app.state.agent_config, "max_tool_calls", 1)
     first = calculator_call("first", "2+2")
     repeated = calculator_call("repeated", "2+2").model_copy(
         update={"arguments": '{"expression":"2+2"}'}
