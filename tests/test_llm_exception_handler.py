@@ -93,20 +93,17 @@ def test_agent_returns_bad_gateway_for_unsuccessful_model_status(
 
 
 @pytest.mark.parametrize(
-    ("setting", "limit", "message"),
-    [
-        ("max_tool_calls", 1, "Maximum tool call budget exceeded."),
-        ("max_total_tokens", 32, "No remaining token budget."),
-    ],
+    ("setting", "limit", "expected_status"),
+    [("max_tool_calls", 1, 200), ("max_total_tokens", 32, 422)],
 )
-def test_agent_returns_unprocessable_content_when_a_budget_blocks_tools(
+def test_agent_handles_a_budget_that_blocks_tools(
     agent_client: TestClient,
     create_response: AsyncMock,
     completed_response: Response,
     monkeypatch: pytest.MonkeyPatch,
     setting: str,
     limit: int,
-    message: str,
+    expected_status: int,
 ) -> None:
     app = agent_client.app
     assert isinstance(app, FastAPI)
@@ -122,13 +119,22 @@ def test_agent_returns_unprocessable_content_when_a_budget_blocks_tools(
         )
         for number in range(2)
     ]
-    create_response.return_value = completed_response.model_copy(update={"output": calls})
+    create_response.side_effect = [
+        completed_response.model_copy(update={"output": calls}),
+        completed_response,
+    ]
 
     response = agent_client.post("/agent/run", json={"message": "Run two calculations."})
 
-    assert response.status_code == 422
-    assert response.json() == {"error": message}
-    create_response.assert_awaited_once()
+    assert response.status_code == expected_status
+    if expected_status == 200:
+        assert response.json()["status"] == "partial"
+        assert response.json()["termination_reason"] == "tool_call_limit"
+        assert create_response.await_count == 2
+        assert create_response.await_args_list[-1].kwargs["tools"] == []
+    else:
+        assert response.json() == {"error": "No remaining token budget."}
+        create_response.assert_awaited_once()
     execute_tool.assert_not_awaited()
 
 

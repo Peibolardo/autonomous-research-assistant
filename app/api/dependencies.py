@@ -45,8 +45,8 @@ def get_tool_executor(request: Request) -> ToolExecutor:
 
 
 """
-Create an agent for the request using the shared client, model and agent
-configurations, registry, and executor.
+Create an agent for the request using the shared client, configurations,
+registry, and executor.
 """
 def get_agent(
     llm_client: Annotated[LLMClient, Depends(get_llm_client)],
@@ -61,5 +61,5 @@ def get_agent(
         config=config,
         agent_config=agent_config,
         tool_registry=tool_registry,
-        tool_executor=tool_executor
+        tool_executor=tool_executor,
     )

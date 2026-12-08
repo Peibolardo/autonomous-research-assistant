@@ -18,6 +18,8 @@ def test_agent_returns_generated_response(
         "id": "resp_test",
         "model": "gpt-6-luna",
         "status": "completed",
+        "llm_status": "completed",
+        "termination_reason": "natural_completion",
         "content": "Test answer",
         "usage": {
             "input_tokens": 20,

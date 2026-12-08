@@ -1,0 +1,9 @@
+One or more of your requested tool calls have been rejected because they exceeded the maximum allowed repetitions.
+
+Review the information already gathered and the returned tool results before requesting additional operations.
+
+Avoid repeating previously executed operations with identical arguments.
+
+If additional information is necessary, adapt your approach and request a different operation that contributes to the original user objective.
+
+If sufficient information is already available, conclude the task using the existing context.
