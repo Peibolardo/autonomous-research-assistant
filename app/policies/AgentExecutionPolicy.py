@@ -47,3 +47,10 @@ class AgentExecutionPolicy:
         execution_threshold = self.config.max_total_tokens - self.config.synthesis_token_budget
 
         return state.usage.total_tokens >= execution_threshold
+
+    """
+    Check if the new call exceeds the repetition limit for that specific fingerprint
+    """
+    def exceeds_repetition_limit(self, state: AgentState,fingerprint: str) -> bool:
+
+        return (state.get_tool_call_count(fingerprint)>= self.config.max_identical_tool_calls)

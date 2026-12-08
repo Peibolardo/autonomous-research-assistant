@@ -102,9 +102,7 @@ class Agent:
             ]
         )
 
-        timeout = asyncio.timeout(
-            self.agent_config.timeout_seconds
-        )
+        timeout = asyncio.timeout(self.agent_config.timeout_seconds)
 
         try:
             async with timeout:
@@ -128,24 +126,18 @@ class Agent:
             ) from exc
 
         except AgentTokenLimitError:
-
             state.status = AgentStatus.FAILED
             state.termination_reason = AgentTerminationReason.TOKEN_LIMIT
-
             raise
 
         except AgentIterationLimitError:
-
             state.status = AgentStatus.FAILED
             state.termination_reason = AgentTerminationReason.ITERATION_LIMIT
-
             raise
 
         except AgentExecutionError:
-
             state.status = AgentStatus.FAILED
             state.termination_reason = AgentTerminationReason.LLM_FAILURE
-
             raise
 
 
@@ -211,15 +203,8 @@ class Agent:
 
             # Validate response status
             if response.status != "completed":
-                self.logger.error(
-                    "LLM response incomplete or failed | "
-                    "status=%s | reason=%s",
-                    response.status,
-                    response.incomplete_reason,
-                )
-                raise AgentExecutionError(
-                    f"LLM response status: {response.status}"
-                )
+                self.logger.error("LLM response incomplete or failed | ""status=%s | reason=%s",response.status,response.incomplete_reason)
+                raise AgentExecutionError(f"LLM response status: {response.status}")
 
             # Check natural completion inside the iterations
             if not response.tool_calls:
@@ -227,9 +212,7 @@ class Agent:
                 self.logger.info("Agent completed after %d iterations",state.iteration)
 
                 state.status = AgentStatus.COMPLETED
-                state.termination_reason = (
-                    AgentTerminationReason.NATURAL_COMPLETION
-                )
+                state.termination_reason = AgentTerminationReason.NATURAL_COMPLETION
 
                 # Build the Agent Response
                 return AgentMappers.build_agent_response(
@@ -263,10 +246,8 @@ class Agent:
 
                 fingerprint = ToolUtils.get_tool_fingerprint(tool_call)
 
-                if (
-                    state.get_tool_call_count(fingerprint)
-                    >= self.agent_config.max_identical_tool_calls
-                ):
+                # Check number of tool repetitions
+                if self.execution_policy.exceeds_repetition_limit(state, fingerprint):
                     result = ToolUtils.build_repetition_result(tool_call)
                     repetition_detected = True
 
@@ -299,20 +280,14 @@ class Agent:
         self.execution_policy.validate_remaining_token_budget(state)
 
         if state.iteration >= self.agent_config.max_iterations:
-            raise AgentIterationLimitError(
-                "No remaining iteration for synthesis."
-            )
+            raise AgentIterationLimitError("No remaining iteration for synthesis.")
 
         # Update execution state.
         state.status = AgentStatus.SYNTHESIS
         state.termination_reason = reason
         state.iteration += 1
 
-        self.logger.info(
-            "Starting synthesis | iteration=%d | reason=%s",
-            state.iteration,
-            reason,
-        )
+        self.logger.info("Starting synthesis | iteration=%d | reason=%s",state.iteration, reason)
 
         # Prepare the synthesis context.
         input_items = state.input_items.copy()
@@ -339,14 +314,10 @@ class Agent:
         self.execution_policy.validate_token_budget(state)
 
         if response.status != "completed":
-            raise AgentExecutionError(
-                f"Synthesis response status: {response.status}"
-            )
+            raise AgentExecutionError(f"Synthesis response status: {response.status}")
 
         if response.tool_calls:
-            raise AgentExecutionError(
-                "Unexpected tool calls during synthesis."
-            )
+            raise AgentExecutionError("Unexpected tool calls during synthesis.")
 
         state.status = AgentStatus.PARTIAL
 
