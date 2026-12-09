@@ -41,7 +41,9 @@ class ToolBatchExecutor:
     Concurrency limits and exclusive execution apply per batch.
     Async concurrency does not imply parallel CPU execution.
     """
-    async def execute_batch(self, tool_calls: list[ToolCall], max_concurrent_calls: int) -> list[ToolResult]:
+    async def execute_batch(
+        self, tool_calls: list[ToolCall], max_concurrent_calls: int
+    ) -> list[ToolResult]:
 
         if max_concurrent_calls < 1:
             raise ValueError("Maximum concurrent tool calls must be positive.")

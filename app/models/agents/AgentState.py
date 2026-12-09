@@ -1,8 +1,13 @@
+from uuid import uuid4
+
 from openai.types.responses import ResponseInputParam
 from pydantic import BaseModel, Field
 
+from app.dto.tools.ToolExecutionCount import ToolExecutionCount
+from app.dto.tools.ToolExecutionMetric import ToolExecutionMetrics
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
+from app.models.agents.TimeDistribution import TimeDistribution
 from app.models.TokenUsage import TokenUsage
 
 """
@@ -32,6 +37,23 @@ class AgentState(BaseModel):
         default_factory=dict
     )
 
+    execution_times: TimeDistribution = Field(
+        default_factory=TimeDistribution
+    )
+
+    tool_execution_count: ToolExecutionCount = Field(
+        default_factory=ToolExecutionCount
+    )
+
+    execution_id: str = Field(
+        default_factory=lambda: str(uuid4())
+    )
+
+    total_time: float = 0.0
+
+    tool_executions: list[ToolExecutionMetrics] = Field(
+        default_factory=list
+    )
 
     """
     Add one model response's usage to the totals for this run.
@@ -58,4 +80,15 @@ class AgentState(BaseModel):
 
         self.tool_call_history[fingerprint] = (
             self.get_tool_call_count(fingerprint) + 1
+        )
+
+    """
+    Record total wall time and calculate overhead before building the response.
+    """
+    def finalize_timing(self, total_time: float) -> None:
+
+        self.total_time = total_time
+
+        self.execution_times.calculate_overhead(
+            total_time
         )

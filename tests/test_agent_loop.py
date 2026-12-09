@@ -57,7 +57,13 @@ def test_agent_feeds_back_multiple_tools_and_recovers_on_a_later_iteration(
     payload = response.json()
     assert payload["content"] == "Test answer"
     assert payload["iterations"] == 3
-    assert payload["tool_calls_count"] == 3
+    assert payload["tool_execution_count"] == {
+        "successful_tools": 2,
+        "failed_tools": 1,
+        "rejected_tools": 0,
+        "cancelled_tools": 0,
+        "total_tools": 3,
+    }
     assert [entry.args[0] for entry in execute_tool.await_args_list] == [
         ToolCall(call_id=item.call_id, name=item.name, arguments=item.arguments)
         for item in (first, failed, dependent)
@@ -196,14 +202,18 @@ def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
     result = asyncio.run(agent.run("First run"))
     next_result = asyncio.run(agent.run("Second run"))
 
-    assert result.iterations == 3 and result.tool_calls_count == 2
+    assert result.iterations == 3
+    assert result.tool_execution_count is not None
+    assert result.tool_execution_count.successful_tools == 2
     assert result.usage == TokenUsage(
         input_tokens=19, output_tokens=13, total_tokens=32, reasoning_tokens=6, cached_tokens=4
     )
     assert result.usage is not first.usage and result.usage is not final.usage
     assert (first.usage, final.usage) == original_usage
     assert middle.usage is None
-    assert next_result.iterations == 1 and next_result.tool_calls_count == 0
+    assert next_result.iterations == 1
+    assert next_result.tool_execution_count is not None
+    assert next_result.tool_execution_count.total_tools == 0
     assert next_result.usage is None
     next_request = client.generate.await_args_list[3].args[0]
     assert next_request.input == [{"role": "user", "content": "Second run"}]
@@ -231,7 +241,9 @@ def test_agent_blocks_equivalent_tool_call_and_warns_on_next_turn(
     response = agent_client.post("/agent/run", json={"message": "Calculate 2 + 2."})
 
     assert response.status_code == 200
-    assert response.json()["tool_calls_count"] == 1
+    counts = response.json()["tool_execution_count"]
+    assert counts["successful_tools"] == 1
+    assert counts["rejected_tools"] == 1
     next_input = create_response.await_args_list[1].kwargs["input"]
     outputs = [item for item in next_input if item.get("type") == "function_call_output"]
     assert [item["call_id"] for item in outputs] == ["first", "repeated"]

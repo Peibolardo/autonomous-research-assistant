@@ -35,10 +35,9 @@ class ToolExecutor:
             tool = self.registry.get_tool(call.name)
             self.logger.info("Executing tool %r", tool.name)
 
+            start_time = perf_counter()
+
             try:
-
-                start_time = perf_counter()
-
                 arguments = tool.parameters.model_validate_json(call.arguments)
 
             except ValidationError as exc:

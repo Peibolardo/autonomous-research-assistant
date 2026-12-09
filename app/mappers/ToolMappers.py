@@ -4,7 +4,9 @@ from openai.types.responses import ResponseOutputItem
 from openai.types.responses.response_input_param import FunctionCallOutput
 
 from app.dto.tools.ToolCall import ToolCall
+from app.dto.tools.ToolExecutionMetric import ToolExecutionMetrics
 from app.dto.tools.ToolResult import ToolResult
+from app.enums.ToolExecutionStatus import ToolExecutionStatus
 
 """
 Translate between Responses API tool items and the application's tool DTOs.
@@ -43,3 +45,20 @@ class ToolMappers:
                 "error": result.error,
             }),
         }
+
+    """
+    Record a tool result with its iteration, outcome, and measured duration.
+    """
+    @staticmethod
+    def map_tool_metrics(
+        result: ToolResult, iteration: int, status: ToolExecutionStatus
+    ) -> ToolExecutionMetrics:
+
+        return ToolExecutionMetrics(
+            call_id=result.call_id,
+            name=result.name,
+            iteration=iteration,
+            success=result.success,
+            status=status,
+            execution_time=result.execution_time,
+        )

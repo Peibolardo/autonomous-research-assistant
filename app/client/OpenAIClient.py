@@ -73,6 +73,7 @@ class OpenAIClient:
                 output_text=response.output_text,
                 output_items=response.output,
                 usage=token_usage,
+                execution_time= perf_counter() - start_time,
                 incomplete_reason=(
                     response.incomplete_details.reason
                     if response.incomplete_details is not None
@@ -81,13 +82,11 @@ class OpenAIClient:
                 tool_calls=ToolMappers.map_tool_calls(response.output),
             )
 
-            duration = perf_counter() - start_time
-
             self.logger.info(
                 "LLM invocation finished | model=%s | status=%s | duration=%.2fs | total_tokens=%s",
                 llm_response.model,
                 llm_response.status,
-                duration,
+                perf_counter() - start_time,
                 (llm_response.usage.total_tokens if llm_response.usage is not None else None),
             )
 

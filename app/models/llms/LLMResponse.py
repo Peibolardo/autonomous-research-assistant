@@ -25,6 +25,7 @@ class LLMResponse(BaseModel):
     output_items: list[ResponseOutputItem]
 
     usage: TokenUsage | None
+    execution_time: float = Field(default=0.0, ge=0)
 
     incomplete_reason: str | None = None
 

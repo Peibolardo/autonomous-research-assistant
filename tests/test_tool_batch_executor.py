@@ -301,7 +301,10 @@ def test_fully_rejected_batch_sends_failed_outputs_after_an_expected_tool_error(
     response = agent_client.post("/agent/run", json={"message": "Try division."})
 
     assert response.status_code == 200
-    assert response.json()["tool_calls_count"] == 1
+    counts = response.json()["tool_execution_count"]
+    assert counts["failed_tools"] == 1
+    assert counts["rejected_tools"] == 2
+    assert counts["total_tools"] == 3
     execute.assert_awaited_once()
     assert [len(entry.args[0]) for entry in execute_batch.await_args_list] == [1, 0]
     next_input = create_response.await_args_list[2].kwargs["input"]

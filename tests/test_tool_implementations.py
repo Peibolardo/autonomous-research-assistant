@@ -35,8 +35,13 @@ def run_tool(executor: ToolExecutor, name: str, arguments: dict[str, object]) ->
 def test_calculator_returns_text(tool_executor: ToolExecutor) -> None:
     result = run_tool(tool_executor, "calculator", {"expression": "sqrt(81) + 2 ** 3"})
 
+    assert result.execution_time is not None and result.execution_time >= 0
     assert result == ToolResult(
-        call_id="call-implementation", name="calculator", success=True, output="17.0"
+        call_id="call-implementation",
+        name="calculator",
+        success=True,
+        output="17.0",
+        execution_time=result.execution_time,
     )
 
 
