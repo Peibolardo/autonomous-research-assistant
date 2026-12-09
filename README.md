@@ -281,10 +281,11 @@ All development tools are configured centrally in `pyproject.toml` and managed a
 
 ## 🔄 Current Status
 
-**v1.2 — Agent Loop** *(in progress)*
+**v1.3 — Agent State & Memory** *(in progress)*
  
 - ✅ v1.1 complete — Connect the model to Python tools | Tool definitions and function calling, parameter schemas, execution and result handling, error cases, and controlled tool access.
-- 🔄 v1.2 in progress — Build the agent execution cycle | Model/tool iteration, action and observation handling, completion decisions, iteration limits, and stopping safely.
+- ✅ v1.2 complete — Build the agent execution cycle | Model/tool iteration, action and observation handling, completion decisions, iteration limits, and stopping safely.
+- 🔄 v1.3 in progress — Give a run useful context over time | Execution state, conversation context, persistence, and the distinction between short-lived context and longer-term memory.
 
 ---
 
