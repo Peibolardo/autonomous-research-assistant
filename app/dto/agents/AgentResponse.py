@@ -2,6 +2,7 @@ from pydantic import BaseModel
 
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
+from app.models.agents.TimeDistribution import TimeDistribution
 from app.models.TokenUsage import TokenUsage
 
 """
@@ -32,6 +33,20 @@ class AgentResponse(BaseModel):
     content: str
     usage: TokenUsage | None
     iterations: int
+
     tool_calls_count: int
+    sucessful_tools: int | None
+    failed_tools: int | None
 
     incomplete_reason: str | None = None
+
+    total_execution_time: float | None = None
+    execution_times: TimeDistribution |None
+    
+    def set_total_tools(self) -> None:
+        
+      self.tool_calls_count = self.sucessful_tools + self.failed_tools
+
+    def set_total_execution_time(self) -> None:
+        
+      self.total_execution_time = self.execution_times.llm_execution_time + self.execution_times.tools_execution_time + self.execution_times.overhead_execution_time

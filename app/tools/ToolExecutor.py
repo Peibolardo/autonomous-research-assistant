@@ -1,4 +1,5 @@
 import logging
+from time import perf_counter
 
 from pydantic import ValidationError
 
@@ -35,6 +36,9 @@ class ToolExecutor:
             self.logger.info("Executing tool %r", tool.name)
 
             try:
+
+                start_time = perf_counter()
+
                 arguments = tool.parameters.model_validate_json(call.arguments)
 
             except ValidationError as exc:
@@ -44,11 +48,14 @@ class ToolExecutor:
 
             self.logger.info("Tool executed successfully: %s", tool.name)
 
+            execution_time = perf_counter() - start_time
+
             return ToolResult(
                 call_id=call.call_id,
                 name=call.name,
                 success=True,
                 output=result,
+                execution_time= execution_time
             )
 
         except (ToolNotFoundError, ToolValidationError, ToolExecutionError) as exc:

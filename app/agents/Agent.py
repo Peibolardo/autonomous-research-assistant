@@ -22,8 +22,8 @@ from app.exceptions.custom_exceptions.AgentExceptions import (
 )
 from app.mappers.AgentMappers import AgentMappers
 from app.mappers.ToolMappers import ToolMappers
-from app.models.AgentState import AgentState
-from app.models.LLMRequest import LLMRequest
+from app.models.agents.AgentState import AgentState
+from app.models.llms.LLMRequest import LLMRequest
 from app.models.ToolBatch import ToolBatch
 from app.policies.AgentExecutionPolicy import AgentExecutionPolicy
 from app.tools.ToolBatchExecutor import ToolBatchExecutor

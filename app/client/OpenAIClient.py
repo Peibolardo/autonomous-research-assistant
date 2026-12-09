@@ -9,8 +9,8 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMRateLimitError,
 )
 from app.mappers.ToolMappers import ToolMappers
-from app.models.LLMRequest import LLMRequest
-from app.models.LLMResponse import LLMResponse
+from app.models.llms.LLMRequest import LLMRequest
+from app.models.llms.LLMResponse import LLMResponse
 from app.models.TokenUsage import TokenUsage
 
 

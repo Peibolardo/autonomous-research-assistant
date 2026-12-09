@@ -12,7 +12,7 @@ from app.client.LLMClient import LLMClient
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
-from app.models.LLMResponse import LLMResponse
+from app.models.llms.LLMResponse import LLMResponse
 from app.models.TokenUsage import TokenUsage
 
 

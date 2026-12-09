@@ -1,7 +1,7 @@
 from typing import Protocol
 
-from app.models.LLMRequest import LLMRequest
-from app.models.LLMResponse import LLMResponse
+from app.models.llms.LLMRequest import LLMRequest
+from app.models.llms.LLMResponse import LLMResponse
 
 """
 Protocol that defines the asynchronous interface shared by LLM clients.
