@@ -1,0 +1,18 @@
+from enum import StrEnum
+
+"""
+Identify why an agent run stopped, including natural completion, limits, and failures.
+"""
+class AgentTerminationReason(StrEnum):
+
+    NATURAL_COMPLETION = "natural_completion"
+
+    ITERATION_LIMIT = "iteration_limit"
+    TOOL_CALL_LIMIT = "tool_call_limit"
+    TOKEN_LIMIT = "token_limit"
+    TIMEOUT = "timeout"
+
+    REPEATED_TOOL_CALLS = "repeated_tool_calls"
+    RECOVERY_LIMIT = "recovery_limit"
+
+    LLM_FAILURE = "llm_failure"

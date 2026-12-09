@@ -17,7 +17,7 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMProviderError,
     LLMRateLimitError,
 )
-from app.models.LLMRequest import LLMRequest
+from app.models.llms.LLMRequest import LLMRequest
 from app.models.TokenUsage import TokenUsage
 
 

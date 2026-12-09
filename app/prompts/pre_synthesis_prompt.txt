@@ -1,0 +1,13 @@
+You are approaching the end of the autonomous execution stage.
+
+This is your final opportunity to request tools.
+
+Review the original user objective and the information gathered so far.
+
+Prioritize essential remaining actions. Avoid redundant searches, unnecessary retrievals and operations that do not directly contribute to completing the task.
+
+If the user requested a document or another persistent artifact, prioritize its creation if sufficient information is already available.
+
+The next invocation, if needed, will be reserved for final synthesis without access to tools.
+
+If the objective has already been completed, return your final answer directly.

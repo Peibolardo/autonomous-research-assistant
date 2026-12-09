@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import AsyncMock
 
 import httpx2
@@ -89,3 +90,84 @@ def test_agent_returns_bad_gateway_for_unsuccessful_model_status(
     assert f"status={status}" in caplog.text
     create_response.assert_awaited_once()
     execute_tool.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("setting", "limit", "expected_status"),
+    [("max_tool_calls", 1, 200), ("max_total_tokens", 32, 422)],
+)
+def test_agent_handles_a_budget_that_blocks_tools(
+    agent_client: TestClient,
+    create_response: AsyncMock,
+    completed_response: Response,
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str,
+    limit: int,
+    expected_status: int,
+) -> None:
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    monkeypatch.setattr(app.state.agent_config, setting, limit)
+    execute_tool = AsyncMock()
+    monkeypatch.setattr(app.state.tool_executor, "execute_tool", execute_tool)
+    calls = [
+        ResponseFunctionToolCall(
+            type="function_call",
+            call_id=f"call_{number}",
+            name="calculator",
+            arguments='{"expression":"2+2"}',
+        )
+        for number in range(2)
+    ]
+    create_response.side_effect = [
+        completed_response.model_copy(update={"output": calls}),
+        completed_response,
+    ]
+
+    response = agent_client.post("/agent/run", json={"message": "Run two calculations."})
+
+    assert response.status_code == expected_status
+    if expected_status == 200:
+        assert response.json()["status"] == "partial"
+        assert response.json()["termination_reason"] == "tool_call_limit"
+        assert create_response.await_count == 2
+        assert create_response.await_args_list[-1].kwargs["tools"] == []
+    else:
+        assert response.json() == {"error": "No remaining token budget."}
+        create_response.assert_awaited_once()
+    execute_tool.assert_not_awaited()
+
+
+def test_agent_returns_gateway_timeout_when_the_run_deadline_expires(
+    agent_client: TestClient,
+    create_response: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    monkeypatch.setattr(app.state.agent_config, "timeout_seconds", 0.05)
+
+    async def wait_for_response(**kwargs: object) -> None:
+        await asyncio.Event().wait()
+
+    create_response.side_effect = wait_for_response
+
+    response = agent_client.post("/agent/run", json={"message": "Hello"})
+
+    assert response.status_code == 504
+    assert response.json() == {"error": "Agent execution timed out."}
+    assert "Agent execution timed out at iteration 1" in caplog.text
+    create_response.assert_awaited_once()
+
+
+def test_underlying_timeout_is_not_reported_as_an_agent_deadline(
+    agent_client: TestClient, create_response: AsyncMock
+) -> None:
+    timeout = TimeoutError("Underlying operation timed out")
+    create_response.side_effect = timeout
+
+    with pytest.raises(TimeoutError) as error:
+        agent_client.post("/agent/run", json={"message": "Hello"})
+
+    assert error.value is timeout

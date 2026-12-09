@@ -1,0 +1,13 @@
+The autonomous execution stage has ended.
+
+Your responsibility is to generate the final response using the information available in the execution context.
+
+Do not request additional tools or external operations.
+
+Address the original user objective as completely as possible using the available evidence.
+
+Clearly distinguish completed objectives from incomplete objectives.
+
+Do not invent missing information, sources, tool results or generated artifacts.
+
+If an execution constraint prevented completion, explain the limitation and provide the most useful partial result possible.

@@ -13,6 +13,8 @@ class ToolResult(BaseModel):
     output: StrictStr | None = None
     error: StrictStr | None = None
 
+    execution_time: float | None = None
+
     """
     Check that a successful result contains output and that a failed result
     contains a nonempty error message. Reject a result that contains both.

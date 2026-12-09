@@ -1,6 +1,7 @@
 import json
 from unittest.mock import AsyncMock
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai.types.responses import Response, ResponseFunctionToolCall
@@ -14,10 +15,19 @@ def test_agent_returns_generated_response(
     response = agent_client.post("/agent/run", json={"message": "Summarize this."})
 
     assert response.status_code == 200
-    assert response.json() == {
+    payload = response.json()
+    wall_time = payload.pop("total_execution_time")
+    timers = payload.pop("execution_times")
+    assert wall_time > 0
+    assert timers["tools_execution_time"] == 0
+    assert all(value >= 0 for value in timers.values())
+    assert sum(timers.values()) == pytest.approx(wall_time)
+    assert payload == {
         "id": "resp_test",
         "model": "gpt-6-luna",
         "status": "completed",
+        "llm_status": "completed",
+        "termination_reason": "natural_completion",
         "content": "Test answer",
         "usage": {
             "input_tokens": 20,
@@ -27,8 +37,15 @@ def test_agent_returns_generated_response(
             "cached_tokens": 8,
         },
         "iterations": 1,
-        "tool_calls_count": 0,
+        "tool_execution_count": {
+            "successful_tools": 0,
+            "failed_tools": 0,
+            "rejected_tools": 0,
+            "cancelled_tools": 0,
+            "total_tools": 0,
+        },
         "incomplete_reason": None,
+        "tool_executions": [],
     }
     app = agent_client.app
     assert isinstance(app, FastAPI)
@@ -71,7 +88,8 @@ def test_agent_returns_tool_result_to_model(
     payload = response.json()
     assert payload["content"] == "Test answer"
     assert payload["iterations"] == 2
-    assert payload["tool_calls_count"] == 1
+    assert payload["tool_execution_count"]["successful_tools"] == 1
+    assert payload["execution_times"]["tools_execution_time"] > 0
     assert payload["usage"]["total_tokens"] == 64
     assert create_response.await_count == 2
 

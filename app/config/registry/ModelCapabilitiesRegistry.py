@@ -31,6 +31,7 @@ MODEL_CAPABILITIES: dict[str, ModelCapabilities] = {
 
 
 class ModelCapabilitiesRegistry:
+
     """
     Retrieves the context window and maximum completion-token limits for a registered model.
 

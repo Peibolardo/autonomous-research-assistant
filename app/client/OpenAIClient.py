@@ -9,8 +9,8 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMRateLimitError,
 )
 from app.mappers.ToolMappers import ToolMappers
-from app.models.LLMRequest import LLMRequest
-from app.models.LLMResponse import LLMResponse
+from app.models.llms.LLMRequest import LLMRequest
+from app.models.llms.LLMResponse import LLMResponse
 from app.models.TokenUsage import TokenUsage
 
 
@@ -31,10 +31,9 @@ class OpenAIClient:
 
     Returns generated text, original output items, requested tool calls, and response metadata.
     Token usage and the incomplete reason are included when the API supplies them.
+    Execution time measures the awaited SDK call in seconds.
     """
     async def generate(self, request: LLMRequest) -> LLMResponse:
-        start_time = perf_counter()
-
         try:
             self.logger.info(
                 "Starting LLM invocation | model=%s | reasoning_effort=%s",
@@ -42,6 +41,7 @@ class OpenAIClient:
                 request.config.reasoning_effort,
             )
 
+            start_time = perf_counter()
             response = await self.client.responses.create(
                 model=request.config.model,
                 instructions=request.config.system_prompt,
@@ -53,6 +53,8 @@ class OpenAIClient:
                 store=False,
                 include=["reasoning.encrypted_content"],
             )
+
+            execution_time = perf_counter() - start_time
 
             token_usage = None
 
@@ -73,6 +75,7 @@ class OpenAIClient:
                 output_text=response.output_text,
                 output_items=response.output,
                 usage=token_usage,
+                execution_time=execution_time,
                 incomplete_reason=(
                     response.incomplete_details.reason
                     if response.incomplete_details is not None
@@ -81,13 +84,11 @@ class OpenAIClient:
                 tool_calls=ToolMappers.map_tool_calls(response.output),
             )
 
-            duration = perf_counter() - start_time
-
             self.logger.info(
                 "LLM invocation finished | model=%s | status=%s | duration=%.2fs | total_tokens=%s",
                 llm_response.model,
                 llm_response.status,
-                duration,
+                execution_time,
                 (llm_response.usage.total_tokens if llm_response.usage is not None else None),
             )
 

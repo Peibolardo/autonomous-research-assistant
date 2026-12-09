@@ -1,4 +1,5 @@
 import logging
+from time import perf_counter
 
 from pydantic import ValidationError
 
@@ -28,8 +29,10 @@ class ToolExecutor:
     parameter model, and await execution. Return the text output on success.
     Unknown tools, invalid arguments, and expected execution failures return
     a failed ToolResult with a public message. Unexpected exceptions propagate.
+    Measure execution in seconds only after the tool has passed validation.
     """
     async def execute_tool(self, call: ToolCall) -> ToolResult:
+        start_time: float | None = None
         try:
             tool = self.registry.get_tool(call.name)
             self.logger.info("Executing tool %r", tool.name)
@@ -40,7 +43,9 @@ class ToolExecutor:
             except ValidationError as exc:
                 raise ToolValidationError(f"Invalid arguments for tool '{call.name}'") from exc
 
+            start_time = perf_counter()
             result = await tool.execute(arguments)
+            execution_time: float | None = perf_counter() - start_time
 
             self.logger.info("Tool executed successfully: %s", tool.name)
 
@@ -49,9 +54,11 @@ class ToolExecutor:
                 name=call.name,
                 success=True,
                 output=result,
+                execution_time=execution_time,
             )
 
         except (ToolNotFoundError, ToolValidationError, ToolExecutionError) as exc:
+            execution_time = perf_counter() - start_time if start_time is not None else None
             self.logger.warning(
                 "Tool execution failed | tool=%r | call_id=%r | error=%s",
                 call.name,
@@ -63,4 +70,5 @@ class ToolExecutor:
                 name=call.name,
                 success=False,
                 error=exc.public_message,
+                execution_time=execution_time,
             )

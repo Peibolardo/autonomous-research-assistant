@@ -36,6 +36,8 @@ class WebSearchTool(BaseTool[WebSearchParameters]):
 
     parameters = WebSearchParameters
 
+    supports_concurrency = True
+
     """
     Keep the Tavily client supplied by the caller.
     """

@@ -48,6 +48,7 @@ def agent_client(
     monkeypatch.setenv("SYSTEM_PROMPT", "Summarize the findings.")
     monkeypatch.setenv("MAX_OUTPUT_TOKENS", "256")
     monkeypatch.setenv("REASONING_EFFORT", "low")
+    monkeypatch.setenv("MAX_AGENT_ITERATIONS", "3")
 
     sdk_context = MagicMock()
     sdk_context.__aenter__.return_value = sdk_client

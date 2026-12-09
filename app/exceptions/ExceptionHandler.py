@@ -5,6 +5,9 @@ from app.exceptions.custom_exceptions.AgentExceptions import (
     AgentError,
     AgentExecutionError,
     AgentIterationLimitError,
+    AgentTimeoutError,
+    AgentTokenLimitError,
+    AgentToolCallLimitError,
 )
 from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMConnectionError,
@@ -36,8 +39,12 @@ class ExceptionHandler:
     """
     @staticmethod
     async def handle_agent_exception(request: Request, exc: AgentError) -> JSONResponse:
-        if isinstance(exc, AgentIterationLimitError):
+        if isinstance(
+            exc, (AgentIterationLimitError, AgentToolCallLimitError, AgentTokenLimitError)
+        ):
             status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+        elif isinstance(exc, AgentTimeoutError):
+            status_code = status.HTTP_504_GATEWAY_TIMEOUT
         elif isinstance(exc, AgentExecutionError):
             status_code = status.HTTP_502_BAD_GATEWAY
         else:
