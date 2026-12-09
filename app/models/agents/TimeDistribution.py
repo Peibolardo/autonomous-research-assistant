@@ -1,6 +1,8 @@
 from pydantic import BaseModel
 
-
+"""
+Track elapsed model, tool batch, and overhead time in seconds.
+"""
 class TimeDistribution(BaseModel):
 
     llm_execution_time: float = 0.0

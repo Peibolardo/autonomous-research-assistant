@@ -1,6 +1,7 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.dto.tools.ToolExecutionCount import ToolExecutionCount
+from app.dto.tools.ToolExecutionMetric import ToolExecutionMetrics
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
 from app.models.agents.TimeDistribution import TimeDistribution
@@ -21,12 +22,12 @@ Expose the outcome of an agent run, its final model response, and its metrics.
 - tool_execution_count: Tool outcomes grouped by status, including rejected calls.
 - total_execution_time: Elapsed wall time for the whole run, in seconds.
 - execution_times: Time spent on model calls, tool batches, and other work, in seconds.
+- tool_executions: Observed tool outcomes with per-call timing when available.
 - incomplete_reason: Provider reason if the final response was incomplete. Defaults to None.
 """
 class AgentResponse(BaseModel):
 
     id: str
-    execution_id: str
     model: str
 
     status: AgentStatus
@@ -38,12 +39,12 @@ class AgentResponse(BaseModel):
     usage: TokenUsage | None
     iterations: int
 
-    tool_execution_count: ToolExecutionCount | None
+    tool_execution_count: ToolExecutionCount
 
     incomplete_reason: str | None = None
 
-    total_execution_time: float | None = None
-    execution_times: TimeDistribution | None
+    total_execution_time: float
+    execution_times: TimeDistribution
 
     tool_executions: list[ToolExecutionMetrics] = Field(
         default_factory=list

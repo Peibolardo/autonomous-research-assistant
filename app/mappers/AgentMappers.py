@@ -1,8 +1,4 @@
-from collections import Counter
-
 from app.dto.agents.AgentResponse import AgentResponse
-from app.dto.tools.ToolExecutionCount import ToolExecutionCount
-from app.enums.ToolExecutionStatus import ToolExecutionStatus
 from app.models.agents.AgentState import AgentState
 from app.models.llms.LLMResponse import LLMResponse
 
@@ -19,7 +15,6 @@ class AgentMappers:
 
         return AgentResponse(
             id=response.id,
-            execution_id=state.execution_id,
             model=response.model,
 
             status=state.status,

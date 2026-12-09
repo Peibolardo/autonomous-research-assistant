@@ -45,6 +45,7 @@ def test_agent_returns_generated_response(
             "total_tools": 0,
         },
         "incomplete_reason": None,
+        "tool_executions": [],
     }
     app = agent_client.app
     assert isinstance(app, FastAPI)

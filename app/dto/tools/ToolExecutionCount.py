@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
+
+from app.enums.ToolExecutionStatus import ToolExecutionStatus
 
 """
 Count observed tool outcomes by status for an agent run.
@@ -10,7 +12,10 @@ class ToolExecutionCount(BaseModel):
     rejected_tools: int = Field( default = 0, ge = 0)
     cancelled_tools: int = Field( default = 0, ge = 0)
 
-    @computed_field
+    """
+    Derive the total from the outcome counters when serializing the response.
+    """
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def total_tools(self) -> int:
 
@@ -21,6 +26,9 @@ class ToolExecutionCount(BaseModel):
             + self.cancelled_tools
     )
 
+    """
+    Increment the counter for one observed tool outcome.
+    """
     def register_outcome(self, status: ToolExecutionStatus) -> None:
 
             match status:

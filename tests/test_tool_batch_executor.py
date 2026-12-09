@@ -1,6 +1,6 @@
 import asyncio
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -279,6 +279,8 @@ def test_fully_rejected_batch_sends_failed_outputs_after_an_expected_tool_error(
     monkeypatch.setattr(app.state.agent_config, "max_iterations", 4)
     monkeypatch.setattr(app.state.agent_config, "max_tool_calls", 1)
     monkeypatch.setattr(app.state.agent_config, "max_identical_tool_calls", 1)
+    timer = Mock(side_effect=[0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+    monkeypatch.setattr("app.agents.Agent.perf_counter", timer)
     execute = AsyncMock(wraps=app.state.tool_executor.execute_tool)
     monkeypatch.setattr(app.state.tool_executor, "execute_tool", execute)
     execute_batch = AsyncMock(wraps=ToolBatchExecutor(app.state.tool_executor).execute_batch)
@@ -307,6 +309,8 @@ def test_fully_rejected_batch_sends_failed_outputs_after_an_expected_tool_error(
     assert counts["total_tools"] == 3
     execute.assert_awaited_once()
     assert [len(entry.args[0]) for entry in execute_batch.await_args_list] == [1, 0]
+    assert response.json()["execution_times"]["tools_execution_time"] == 1.0
+    assert timer.call_count == 4
     next_input = create_response.await_args_list[2].kwargs["input"]
     outputs = [item for item in next_input if item.get("type") == "function_call_output"]
     assert [item["call_id"] for item in outputs] == [call.call_id for call in calls]

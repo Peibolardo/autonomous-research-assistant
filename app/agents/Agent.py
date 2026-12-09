@@ -152,6 +152,25 @@ class Agent:
             state.finalize_timing(
                 perf_counter() - start_time
             )
+        self.logger.info(
+            "Agent execution finished | "
+            "status=%s | "
+            "reason=%s | "
+            "iterations=%d | "
+            "tools=%d | "
+            "total_time=%.3fs | "
+            "llm_time=%.3fs | "
+            "tools_time=%.3fs | "
+            "overhead_time=%.3fs",
+            state.status,
+            state.termination_reason,
+            state.iteration,
+            state.tool_execution_count.total_tools,
+            state.total_time,
+            state.execution_times.llm_execution_time,
+            state.execution_times.tools_execution_time,
+            state.execution_times.overhead_execution_time,
+        )
 
         return AgentMappers.build_agent_response(response=response, state=state)
 
@@ -262,13 +281,16 @@ class Agent:
             ]
             state.input_items.extend(cast(ResponseInputParam, output_items))
 
-            batch_start = perf_counter()
+            batch_start = perf_counter() if batch.allowed_calls else None
 
             try:
-                executed_results = await self.tool_batch_executor.execute_batch(batch.allowed_calls,self.agent_config.max_concurrent_tool_calls)
+                executed_results = await self.tool_batch_executor.execute_batch(
+                    batch.allowed_calls, self.agent_config.max_concurrent_tool_calls
+                )
             finally:
-                # Measure wall time for the whole batch, including overlapping calls.
-                state.execution_times.tools_execution_time += perf_counter() - batch_start
+                # Measure batch wall time only when at least one call was admitted.
+                if batch_start is not None:
+                    state.execution_times.tools_execution_time += perf_counter() - batch_start
 
             for tool_call in batch.allowed_calls:
                 state.register_tool_call(ToolUtils.get_tool_fingerprint(tool_call))
@@ -278,7 +300,7 @@ class Agent:
             results_by_call_id = batch.rejected_results | {
                 result.call_id: result for result in executed_results
             }
-            
+
             for tool_call in response.tool_calls:
 
                 result = results_by_call_id[tool_call.call_id]

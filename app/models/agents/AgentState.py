@@ -1,5 +1,3 @@
-from uuid import uuid4
-
 from openai.types.responses import ResponseInputParam
 from pydantic import BaseModel, Field
 
@@ -20,6 +18,8 @@ Keep the state for a single agent run.
 - tool_call_history: Execution count for each tool fingerprint in this run.
 - status: Current lifecycle stage or outcome. Defaults to execution.
 - termination_reason: Why the run ended, once a reason has been recorded.
+- execution_times and total_time: Timing for this run, in seconds.
+- tool_execution_count and tool_executions: Observed outcomes and their counts.
 """
 class AgentState(BaseModel):
 
@@ -43,10 +43,6 @@ class AgentState(BaseModel):
 
     tool_execution_count: ToolExecutionCount = Field(
         default_factory=ToolExecutionCount
-    )
-
-    execution_id: str = Field(
-        default_factory=lambda: str(uuid4())
     )
 
     total_time: float = 0.0
@@ -81,6 +77,13 @@ class AgentState(BaseModel):
         self.tool_call_history[fingerprint] = (
             self.get_tool_call_count(fingerprint) + 1
         )
+
+    """
+    Record the metric and increment its outcome counter together.
+    """
+    def register_tool_execution(self, metric: ToolExecutionMetrics) -> None:
+        self.tool_executions.append(metric)
+        self.tool_execution_count.register_outcome(metric.status)
 
     """
     Record total wall time and calculate overhead before building the response.

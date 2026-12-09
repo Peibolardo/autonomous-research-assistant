@@ -246,8 +246,10 @@ def test_expected_execution_failure_hides_exception_details(
     with caplog.at_level(logging.WARNING):
         result = asyncio.run(ToolExecutor(registry).execute_tool(call))
 
+    assert result.execution_time is not None and result.execution_time >= 0
     assert result == ToolResult(
-        call_id=call.call_id, name=call.name, success=False, error="Tool execution failed"
+        call_id=call.call_id, name=call.name, success=False, error="Tool execution failed",
+        execution_time=result.execution_time,
     )
     assert result.output is None
     assert "credential-value" not in caplog.text
