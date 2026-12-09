@@ -227,6 +227,7 @@ class Agent:
                 tools=tools,
             )
 
+            # Call the AI Client with the request
             response = await self.llm_client.generate(request)
 
             state.execution_times.llm_execution_time += (
@@ -265,6 +266,7 @@ class Agent:
                     AgentTerminationReason.TOKEN_LIMIT,
                 )
 
+            # Creates the tool batch and separate between executed and rejected based on repetition
             batch = self._prepare_tool_batch(state, response.tool_calls)
 
             # Count only admitted calls toward the execution budget.
@@ -292,11 +294,13 @@ class Agent:
                 if batch_start is not None:
                     state.execution_times.tools_execution_time += perf_counter() - batch_start
 
+            # Register tools into the tool count
             for tool_call in batch.allowed_calls:
                 state.register_tool_call(ToolUtils.get_tool_fingerprint(tool_call))
 
             state.tool_calls_count += len(executed_results)
 
+            # Merge rejected tool with executed ones to avoid collision in iteration
             results_by_call_id = batch.rejected_results | {
                 result.call_id: result for result in executed_results
             }
@@ -412,9 +416,7 @@ class Agent:
             if self.execution_policy.exceeds_repetition_limit(
                 state, fingerprint, admitted_counts[fingerprint]
             ):
-                batch.rejected_results[tool_call.call_id] = (
-                    ToolUtils.build_repetition_result(tool_call)
-                )
+                batch.rejected_results[tool_call.call_id] = (ToolUtils.build_repetition_result(tool_call))
             else:
                 batch.allowed_calls.append(tool_call)
                 admitted_counts[fingerprint] += 1
