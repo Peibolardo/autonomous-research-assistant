@@ -10,7 +10,7 @@ from openai.types.responses import Response, ResponseFunctionToolCall
 from app.agents.Agent import Agent
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
-from app.state.AgentState import AgentState
+from app.state.ExecutionState import ExecutionState
 from app.tools.ToolBatchExecutor import ToolBatchExecutor
 
 
@@ -248,7 +248,7 @@ def test_batch_preparation_reserves_repeats_without_mutating_state(
         tool_registry=app.state.tool_registry,
         tool_executor=app.state.tool_executor,
     )
-    state = AgentState(tool_calls_count=1, tool_call_history={'calculator:{"a":1,"b":2}': 1})
+    state = ExecutionState(tool_calls_count=1, tool_call_history={'calculator:{"a":1,"b":2}': 1})
     original = state.model_copy(deep=True)
     calls = [
         make_call("admitted", arguments='{"b":2,"a":1}'),

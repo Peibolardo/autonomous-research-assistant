@@ -13,11 +13,35 @@ from app.enums.ToolExecutionStatus import ToolExecutionStatus
 from app.mappers.ToolMappers import ToolMappers
 from app.models.metrics.TimeDistribution import TimeDistribution
 from app.state.AgentState import AgentState
+from app.state.ExecutionState import ExecutionState
+from app.state.ResearchState import ResearchState
 from app.tools.implementations.calculator.CalculatorParameters import CalculatorParameters
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
 from app.tools.ToolBatchExecutor import ToolBatchExecutor
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
+
+
+def test_agent_state_initializes_independent_execution_and_research_state() -> None:
+    first = AgentState(research=ResearchState(request_message="First request"))
+    second = AgentState(research=ResearchState(request_message="Second request"))
+
+    assert first.execution.iteration == second.execution.iteration == 0
+    assert first.execution.usage is second.execution.usage is None
+    assert first.research.request_message == "First request"
+    first.execution.register_tool_call("calculator")
+    first.research.input_items.append({"role": "user", "content": "First request"})
+    first.research.execution_history.append({"role": "user", "content": "Past request"})
+    first.research.generated_document_ids.append("first-document")
+
+    assert second.execution.tool_call_history == {}
+    assert second.research.model_dump() == {
+        "request_message": "Second request",
+        "summary": "",
+        "input_items": [],
+        "execution_history": [],
+        "generated_document_ids": [],
+    }
 
 
 def test_time_distribution_defaults_and_fractional_overhead() -> None:
@@ -43,8 +67,8 @@ def test_time_distribution_defaults_and_fractional_overhead() -> None:
 
 
 def test_registering_tool_outcomes_updates_metrics_without_spending_budget() -> None:
-    state = AgentState(iteration=2, tool_calls_count=1)
-    other_run = AgentState()
+    state = ExecutionState(iteration=2, tool_calls_count=1)
+    other_run = ExecutionState()
     for index, status in enumerate(ToolExecutionStatus, start=1):
         success = status is ToolExecutionStatus.COMPLETED
         result = ToolResult(

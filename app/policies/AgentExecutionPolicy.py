@@ -1,6 +1,6 @@
 from app.config.AgentConfig import AgentConfig
 from app.exceptions.custom_exceptions.AgentExceptions import AgentTokenLimitError
-from app.state.AgentState import AgentState
+from app.state.ExecutionState import ExecutionState
 
 """
 Evaluate execution budgets and decide when the agent should switch to synthesis.
@@ -16,14 +16,14 @@ class AgentExecutionPolicy:
     """
     Return whether executing the entire requested batch would exceed the tool-call budget.
     """
-    def exceeds_tool_budget(self, state: AgentState, requested_calls: int) -> bool:
+    def exceeds_tool_budget(self, state: ExecutionState, requested_calls: int) -> bool:
 
         return state.tool_calls_count + requested_calls > self.config.max_tool_calls
 
     """
     Check recorded usage after a model call. Usage equal to the limit is allowed.
     """
-    def validate_token_budget(self, state: AgentState) -> None:
+    def validate_token_budget(self, state: ExecutionState) -> None:
 
         if state.usage is not None and state.usage.total_tokens > self.config.max_total_tokens:
             raise AgentTokenLimitError("Maximum token budget exceeded.")
@@ -31,7 +31,7 @@ class AgentExecutionPolicy:
     """
     Require a positive remaining token budget before another model call.
     """
-    def validate_remaining_token_budget(self, state: AgentState) -> None:
+    def validate_remaining_token_budget(self, state: ExecutionState) -> None:
 
         if state.usage is not None and state.usage.total_tokens >= self.config.max_total_tokens:
             raise AgentTokenLimitError("No remaining token budget.")
@@ -39,7 +39,7 @@ class AgentExecutionPolicy:
     """
     Return whether reported usage has reached the token threshold for switching to synthesis.
     """
-    def has_reached_synthesis_threshold(self, state: AgentState) -> bool:
+    def has_reached_synthesis_threshold(self, state: ExecutionState) -> bool:
 
         if state.usage is None:
             return False
@@ -53,7 +53,7 @@ class AgentExecutionPolicy:
     """
     def exceeds_repetition_limit(
         self,
-        state: AgentState,
+        state: ExecutionState,
         fingerprint: str,
         admitted_calls: int = 0,
     ) -> bool:
@@ -67,7 +67,7 @@ class AgentExecutionPolicy:
     """
     Return the tokens left for synthesis after subtracting the run's recorded usage.
     """
-    def get_remaining_synthesis_budget(self, state: AgentState) -> int:
+    def get_remaining_synthesis_budget(self, state: ExecutionState) -> int:
 
         used_tokens = state.usage.total_tokens if state.usage is not None else 0
         return self.config.max_total_tokens - used_tokens
@@ -76,7 +76,7 @@ class AgentExecutionPolicy:
     """
     Return the tokens left for execution after reserving the configured synthesis budget.
     """
-    def get_remaining_execution_budget(self, state: AgentState) -> int:
+    def get_remaining_execution_budget(self, state: ExecutionState) -> int:
 
         return self.get_remaining_synthesis_budget(state) - self.config.synthesis_token_budget
 

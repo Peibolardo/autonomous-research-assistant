@@ -19,6 +19,8 @@ from app.infraestructure.TokenEstimator import TokenEstimator
 from app.models.llms.LLMResponse import LLMResponse
 from app.models.metrics.TokenUsage import TokenUsage
 from app.state.AgentState import AgentState
+from app.state.ExecutionState import ExecutionState
+from app.state.ResearchState import ResearchState
 
 
 def calculator_call(call_id: str, expression: str) -> ResponseFunctionToolCall:
@@ -139,6 +141,29 @@ def test_agent_reserves_the_last_model_turn_for_synthesis(
     assert "Agent reached its iteration limit of 2" in caplog.text
 
 
+def test_agent_seeds_original_request_when_synthesis_is_the_first_call(
+    agent_client: TestClient,
+    create_response: AsyncMock,
+    completed_response: Response,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    monkeypatch.setattr(app.state.agent_config, "max_iterations", 1)
+    create_response.return_value = completed_response
+
+    response = agent_client.post("/agent/run", json={"message": "Summarize the research."})
+
+    assert response.status_code == 200
+    assert response.json()["iterations"] == 1
+    assert response.json()["termination_reason"] == "iteration_limit"
+    invocation = create_response.await_args_list[0].kwargs
+    user_items = [item for item in invocation["input"] if item.get("role") == "user"]
+    assert user_items == [{"role": "user", "content": "Summarize the research."}]
+    assert invocation["tools"] == []
+    create_response.assert_awaited_once()
+
+
 def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
     agent_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -204,8 +229,17 @@ def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
         tool_executor=app.state.tool_executor,
     )
 
+    execute_loop = AsyncMock(wraps=agent._execute_loop)
+    monkeypatch.setattr(agent, "_execute_loop", execute_loop)
     result = asyncio.run(agent.run("First run"))
     next_result = asyncio.run(agent.run("Second run"))
+
+    first_state, second_state = (call.args[0] for call in execute_loop.await_args_list)
+    assert first_state.research.request_message == "First run"
+    assert second_state.research.request_message == "Second run"
+    for attempt in client.generate.await_args_list[:3]:
+        user_items = [item for item in attempt.args[0].input if item.get("role") == "user"]
+        assert user_items == [{"role": "user", "content": "First run"}]
 
     assert result.iterations == 3
     assert result.tool_execution_count is not None
@@ -363,13 +397,16 @@ def test_rejected_synthesis_does_not_invoke_provider_or_increment_iteration(
         tool_registry=app.state.tool_registry,
         tool_executor=app.state.tool_executor,
     )
-    state = AgentState(iteration=1, usage=TokenUsage(total_tokens=175))
+    state = AgentState(
+        execution=ExecutionState(iteration=1, usage=TokenUsage(total_tokens=175)),
+        research=ResearchState(request_message="Finish the research."),
+    )
     estimate_request.return_value = 15
 
     with pytest.raises(AgentTokenLimitError, match="Insufficient remaining token budget"):
         asyncio.run(agent._synthesize(state, AgentTerminationReason.TOKEN_LIMIT))
 
-    assert state.iteration == 1
+    assert state.execution.iteration == 1
     create_response.assert_not_awaited()
 
 

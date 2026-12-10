@@ -9,7 +9,7 @@ from app.config.AgentConfig import AgentConfig
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.models.metrics.TokenUsage import TokenUsage
 from app.policies.AgentExecutionPolicy import AgentExecutionPolicy
-from app.state.AgentState import AgentState
+from app.state.ExecutionState import ExecutionState
 
 
 @pytest.mark.parametrize("model", ["gpt-4o", "unsupported-test-model"])
@@ -78,7 +78,7 @@ def test_remaining_budgets(
         "MAX_AGENT_TOKENS": 100,
         "SYNTHEZISE_TOKENS": 20,
     }))
-    state = AgentState(usage=TokenUsage(total_tokens=usage) if usage is not None else None)
+    state = ExecutionState(usage=TokenUsage(total_tokens=usage) if usage is not None else None)
 
     assert policy.get_remaining_execution_budget(state) == execution_budget
     assert policy.get_remaining_synthesis_budget(state) == synthesis_budget

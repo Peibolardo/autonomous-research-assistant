@@ -30,6 +30,8 @@ from app.models.llms.LLMResponse import LLMResponse
 from app.models.ToolBatch import ToolBatch
 from app.policies.AgentExecutionPolicy import AgentExecutionPolicy
 from app.state.AgentState import AgentState
+from app.state.ExecutionState import ExecutionState
+from app.state.ResearchState import ResearchState
 from app.tools.ToolBatchExecutor import ToolBatchExecutor
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
@@ -102,15 +104,16 @@ class Agent:
     """
     async def run(self, message: str) -> AgentResponse:
 
-        # Initialize the agent state
+        # Initialize fresh execution state and seed the active research context.
         state = AgentState(
-            input_items=[
-                {
-                    "role": "user",
-                    "content": message,
-                }
-            ]
+            research=ResearchState(
+                request_message=message
+            )
         )
+        state.research.input_items.append({
+            "role": "user",
+            "content": state.research.request_message,
+        })
 
         timeout = asyncio.timeout(self.agent_config.timeout_seconds)
         start_time = perf_counter()
@@ -124,12 +127,12 @@ class Agent:
             if not timeout.expired():
                 raise
 
-            state.status = AgentStatus.FAILED
-            state.termination_reason = AgentTerminationReason.TIMEOUT
+            state.execution.status = AgentStatus.FAILED
+            state.execution.termination_reason = AgentTerminationReason.TIMEOUT
 
             self.logger.warning(
                 "Agent execution timed out at iteration %d",
-                state.iteration,
+                state.execution.iteration,
             )
 
             raise AgentTimeoutError(
@@ -137,22 +140,22 @@ class Agent:
             ) from exc
 
         except AgentTokenLimitError:
-            state.status = AgentStatus.FAILED
-            state.termination_reason = AgentTerminationReason.TOKEN_LIMIT
+            state.execution.status = AgentStatus.FAILED
+            state.execution.termination_reason = AgentTerminationReason.TOKEN_LIMIT
             raise
 
         except AgentIterationLimitError:
-            state.status = AgentStatus.FAILED
-            state.termination_reason = AgentTerminationReason.ITERATION_LIMIT
+            state.execution.status = AgentStatus.FAILED
+            state.execution.termination_reason = AgentTerminationReason.ITERATION_LIMIT
             raise
 
         except AgentExecutionError:
-            state.status = AgentStatus.FAILED
-            state.termination_reason = AgentTerminationReason.LLM_FAILURE
+            state.execution.status = AgentStatus.FAILED
+            state.execution.termination_reason = AgentTerminationReason.LLM_FAILURE
             raise
 
         finally:
-            state.finalize_timing(
+            state.execution.finalize_timing(
                 perf_counter() - start_time
             )
         self.logger.info(
@@ -165,17 +168,17 @@ class Agent:
             "llm_time=%.3fs | "
             "tools_time=%.3fs | "
             "overhead_time=%.3fs",
-            state.status,
-            state.termination_reason,
-            state.iteration,
-            state.tool_execution_count.total_tools,
-            state.total_time,
-            state.execution_times.llm_execution_time,
-            state.execution_times.tools_execution_time,
-            state.execution_times.overhead_execution_time,
+            state.execution.status,
+            state.execution.termination_reason,
+            state.execution.iteration,
+            state.execution.tool_execution_count.total_tools,
+            state.execution.total_time,
+            state.execution.execution_times.llm_execution_time,
+            state.execution.execution_times.tools_execution_time,
+            state.execution.execution_times.overhead_execution_time,
         )
 
-        return AgentMappers.build_agent_response(response=response, state=state)
+        return AgentMappers.build_agent_response(response=response, state=state.execution)
 
 
     """
@@ -199,10 +202,10 @@ class Agent:
 
         for iteration in range(1, execution_limit + 1):
 
-            self.execution_policy.validate_remaining_token_budget(state)
+            self.execution_policy.validate_remaining_token_budget(state.execution)
 
             # Keep per-turn instructions out of the replayed conversation history.
-            input_items = state.input_items.copy()
+            input_items = state.research.input_items.copy()
 
             # Warn the model about repetitions from the previous batch.
             if repetition_detected:
@@ -221,7 +224,7 @@ class Agent:
                 })
 
             # Estimate the output budget after reserving tokens for synthesis.
-            remaining_budget = self.execution_policy.get_remaining_execution_budget(state)
+            remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
             available_output_tokens = self._calculate_invocation_budget(
                 input_items, tools, remaining_budget,
             )
@@ -240,9 +243,9 @@ class Agent:
                     AgentTerminationReason.TOKEN_LIMIT,
                 )
 
-            state.iteration = iteration
+            state.execution.iteration = iteration
 
-            self.logger.info("Starting Iteration number %d", state.iteration)
+            self.logger.info("Starting Iteration number %d", state.execution.iteration)
 
             request = LLMRequest(
                 config=self.model_config,
@@ -254,15 +257,15 @@ class Agent:
             # Call the AI Client with the request
             response = await self.llm_client.generate(request)
 
-            state.execution_times.llm_execution_time += (
+            state.execution.execution_times.llm_execution_time += (
                 response.execution_time
             )
 
             # Add reported usage to the run totals.
             if response.usage is not None:
-                state.accumulate_usage(response.usage)
+                state.execution.accumulate_usage(response.usage)
 
-            self.execution_policy.validate_token_budget(state)
+            self.execution_policy.validate_token_budget(state.execution)
 
             # Synthesize from the existing context if the model hits its output token limit.
             if response.status != "completed":
@@ -272,7 +275,7 @@ class Agent:
                 ):
                     self.logger.warning(
                         "LLM response reached its output token limit | iteration=%d",
-                        state.iteration,
+                        state.execution.iteration,
                     )
                     return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT)
 
@@ -286,25 +289,25 @@ class Agent:
             # Check natural completion inside the iterations
             if not response.tool_calls:
 
-                self.logger.info("Agent completed after %d iterations", state.iteration)
+                self.logger.info("Agent completed after %d iterations", state.execution.iteration)
 
-                state.status = AgentStatus.COMPLETED
-                state.termination_reason = AgentTerminationReason.NATURAL_COMPLETION
+                state.execution.status = AgentStatus.COMPLETED
+                state.execution.termination_reason = AgentTerminationReason.NATURAL_COMPLETION
 
                 return response
 
             # Switch to synthesis when the run reaches the reserved token threshold.
-            if self.execution_policy.has_reached_synthesis_threshold(state):
+            if self.execution_policy.has_reached_synthesis_threshold(state.execution):
                 return await self._synthesize(
                     state,
                     AgentTerminationReason.TOKEN_LIMIT,
                 )
 
             # Creates the tool batch and separate between executed and rejected based on repetition
-            batch = self._prepare_tool_batch(state, response.tool_calls)
+            batch = self._prepare_tool_batch(state.execution, response.tool_calls)
 
             # Count only admitted calls toward the execution budget.
-            if self.execution_policy.exceeds_tool_budget(state, len(batch.allowed_calls)):
+            if self.execution_policy.exceeds_tool_budget(state.execution, len(batch.allowed_calls)):
                 return await self._synthesize(
                     state,
                     AgentTerminationReason.TOOL_CALL_LIMIT,
@@ -315,7 +318,7 @@ class Agent:
                 item.model_dump(mode="json", exclude_unset=True)
                 for item in response.output_items
             ]
-            state.input_items.extend(cast(ResponseInputParam, output_items))
+            state.research.input_items.extend(cast(ResponseInputParam, output_items))
 
             batch_start = perf_counter() if batch.allowed_calls else None
 
@@ -326,13 +329,15 @@ class Agent:
             finally:
                 # Measure batch wall time only when at least one call was admitted.
                 if batch_start is not None:
-                    state.execution_times.tools_execution_time += perf_counter() - batch_start
+                    state.execution.execution_times.tools_execution_time += (
+                        perf_counter() - batch_start
+                    )
 
             # Register tools into the tool count
             for tool_call in batch.allowed_calls:
-                state.register_tool_call(ToolUtils.get_tool_fingerprint(tool_call))
+                state.execution.register_tool_call(ToolUtils.get_tool_fingerprint(tool_call))
 
-            state.tool_calls_count += len(executed_results)
+            state.execution.tool_calls_count += len(executed_results)
 
             # Merge rejected tool with executed ones to avoid collision in iteration
             results_by_call_id = batch.rejected_results | {
@@ -357,13 +362,13 @@ class Agent:
 
                 metric = ToolMappers.map_tool_metrics(
                     result=result,
-                    iteration=state.iteration,
+                    iteration=state.execution.iteration,
                     status=status,
                 )
 
-                state.register_tool_execution(metric)
+                state.execution.register_tool_execution(metric)
 
-                state.input_items.append(
+                state.research.input_items.append(
                     ToolMappers.map_tool_result(result)
                 )
 
@@ -388,13 +393,13 @@ class Agent:
     ) -> LLMResponse:
 
         # Validate that synthesis is still possible.
-        self.execution_policy.validate_remaining_token_budget(state)
+        self.execution_policy.validate_remaining_token_budget(state.execution)
 
-        if state.iteration >= self.agent_config.max_iterations:
+        if state.execution.iteration >= self.agent_config.max_iterations:
             raise AgentIterationLimitError("No remaining iteration for synthesis.")
 
         # Prepare the synthesis context.
-        input_items = state.input_items.copy()
+        input_items = state.research.input_items.copy()
 
         input_items.append({
             "role": "developer",
@@ -405,7 +410,7 @@ class Agent:
         })
 
         # Give synthesis access to the full remaining token budget.
-        remaining_budget = self.execution_policy.get_remaining_synthesis_budget(state)
+        remaining_budget = self.execution_policy.get_remaining_synthesis_budget(state.execution)
 
         available_output_tokens = self._calculate_invocation_budget(
             input_items, [], remaining_budget,
@@ -417,11 +422,13 @@ class Agent:
             )
 
         # Count synthesis only after it passes the budget check.
-        state.status = AgentStatus.SYNTHESIS
-        state.termination_reason = reason
-        state.iteration += 1
+        state.execution.status = AgentStatus.SYNTHESIS
+        state.execution.termination_reason = reason
+        state.execution.iteration += 1
 
-        self.logger.info("Starting synthesis | iteration=%d | reason=%s", state.iteration, reason)
+        self.logger.info(
+            "Starting synthesis | iteration=%d | reason=%s", state.execution.iteration, reason
+        )
 
         request = LLMRequest(
             config=self.model_config,
@@ -432,14 +439,14 @@ class Agent:
 
         response = await self.llm_client.generate(request)
 
-        state.execution_times.llm_execution_time += (
+        state.execution.execution_times.llm_execution_time += (
             response.execution_time
         )
 
         if response.usage is not None:
-            state.accumulate_usage(response.usage)
+            state.execution.accumulate_usage(response.usage)
 
-        self.execution_policy.validate_token_budget(state)
+        self.execution_policy.validate_token_budget(state.execution)
 
         if response.status != "completed":
             raise AgentExecutionError(f"Synthesis response status: {response.status}")
@@ -447,14 +454,14 @@ class Agent:
         if response.tool_calls:
             raise AgentExecutionError("Unexpected tool calls during synthesis.")
 
-        state.status = AgentStatus.PARTIAL
+        state.execution.status = AgentStatus.PARTIAL
 
         return response
 
     """
     Admit calls in request order and block repetitions before changing run counters.
     """
-    def _prepare_tool_batch(self, state: AgentState, tool_calls: list[ToolCall]) -> ToolBatch:
+    def _prepare_tool_batch(self, state: ExecutionState, tool_calls: list[ToolCall]) -> ToolBatch:
         batch = ToolBatch()
         admitted_counts: Counter[str] = Counter()
 

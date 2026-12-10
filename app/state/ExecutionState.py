@@ -10,7 +10,7 @@ from app.models.metrics.ToolExecutionMetric import ToolExecutionMetrics
 """
 Keep the execution state for an agent run.
 
-- iteration: One-based index of the current model call.
+- iteration: Model invocation count. Starts at zero and the first call is numbered one.
 - usage: Running token totals, or None until a response reports usage.
 - tool_calls_count: Number of tool calls executed in this run.
 - tool_call_history: Execution count for each tool fingerprint in this run.
@@ -21,7 +21,7 @@ Keep the execution state for an agent run.
 """
 class ExecutionState(BaseModel):
 
-    iteration: int = 1
+    iteration: int = 0
     usage: TokenUsage | None = None
     tool_calls_count: int = 0
     status: AgentStatus = AgentStatus.EXECUTION
