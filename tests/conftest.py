@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import tiktoken
 from fastapi.testclient import TestClient
 from openai.types.responses import Response
 from tavily import AsyncTavilyClient
@@ -33,11 +34,26 @@ def tavily_client() -> MagicMock:
 
 
 @pytest.fixture
+def tokenizer_encoding(monkeypatch: pytest.MonkeyPatch) -> tiktoken.Encoding:
+    encoding = tiktoken.Encoding(
+        name="o200k_base",
+        pat_str=r"(?s).",
+        mergeable_ranks={bytes([value]): value for value in range(256)},
+        special_tokens={"<|endoftext|>": 256},
+    )
+
+    # Keep tokenizer setup offline while retaining real model lookup and tokenization.
+    monkeypatch.setitem(tiktoken.registry.ENCODINGS, encoding.name, encoding)
+    return encoding
+
+
+@pytest.fixture
 def agent_client(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     sdk_client: SimpleNamespace,
     tavily_client: MagicMock,
+    tokenizer_encoding: tiktoken.Encoding,
 ) -> Iterator[TestClient]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "unused-test-key")
@@ -49,6 +65,7 @@ def agent_client(
     monkeypatch.setenv("MAX_OUTPUT_TOKENS", "256")
     monkeypatch.setenv("REASONING_EFFORT", "low")
     monkeypatch.setenv("MAX_AGENT_ITERATIONS", "3")
+    monkeypatch.setenv("MIN_OUTPUT_TOKENS", "16")
 
     sdk_context = MagicMock()
     sdk_context.__aenter__.return_value = sdk_client

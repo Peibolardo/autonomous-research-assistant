@@ -5,7 +5,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import cast
 
-from openai.types.responses import ResponseInputParam
+from openai.types.responses import FunctionToolParam, ResponseInputParam
 
 from app.client.LLMClient import LLMClient
 from app.config.AgentConfig import AgentConfig
@@ -201,10 +201,6 @@ class Agent:
 
             self.execution_policy.validate_remaining_token_budget(state)
 
-            state.iteration = iteration
-
-            self.logger.info("Starting Iteration number %d", state.iteration)
-
             # Keep per-turn instructions out of the replayed conversation history.
             input_items = state.input_items.copy()
 
@@ -218,23 +214,41 @@ class Agent:
                 repetition_detected = False
 
             # Add the pre-synthesis instruction on the last tool-enabled turn.
-            if state.iteration == execution_limit:
+            if iteration == execution_limit:
                 input_items.append({
                     "role": "developer",
                     "content": self.PRE_SYNTHESIS_PROMPT,
                 })
 
-            # Estimate from the input items before request validation wraps nested lists.
-            estimated_input_tokens = self.token_estimator.estimate_request_tokens(
-                self.model_config.system_prompt,
-                input_items,
-                tools,
+            # Estimate the output budget after reserving tokens for synthesis.
+            remaining_budget = self.execution_policy.get_remaining_execution_budget(state)
+            available_output_tokens = self._calculate_invocation_budget(
+                input_items, tools, remaining_budget,
             )
+
+            # Use synthesis when the tool-enabled invocation cannot meet the output minimum.
+            if available_output_tokens < self.agent_config.min_output_tokens:
+
+                self.logger.warning(
+                    "Insufficient execution token budget | remaining=%d | available_output=%d",
+                    remaining_budget,
+                    available_output_tokens,
+                )
+
+                return await self._synthesize(
+                    state,
+                    AgentTerminationReason.TOKEN_LIMIT,
+                )
+
+            state.iteration = iteration
+
+            self.logger.info("Starting Iteration number %d", state.iteration)
 
             request = LLMRequest(
                 config=self.model_config,
                 input=input_items,
                 tools=tools,
+                max_output_tokens=available_output_tokens,
             )
 
             # Call the AI Client with the request
@@ -250,8 +264,18 @@ class Agent:
 
             self.execution_policy.validate_token_budget(state)
 
-            # Validate response status
+            # Synthesize from the existing context if the model hits its output token limit.
             if response.status != "completed":
+                if (
+                    response.status == "incomplete"
+                    and response.incomplete_reason == "max_output_tokens"
+                ):
+                    self.logger.warning(
+                        "LLM response reached its output token limit | iteration=%d",
+                        state.iteration,
+                    )
+                    return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT)
+
                 self.logger.error(
                     "LLM response incomplete or failed | status=%s | reason=%s",
                     response.status,
@@ -264,7 +288,6 @@ class Agent:
 
                 self.logger.info("Agent completed after %d iterations", state.iteration)
 
-                # Compare the estimate with provider usage when it is available.
                 state.status = AgentStatus.COMPLETED
                 state.termination_reason = AgentTerminationReason.NATURAL_COMPLETION
 
@@ -370,13 +393,6 @@ class Agent:
         if state.iteration >= self.agent_config.max_iterations:
             raise AgentIterationLimitError("No remaining iteration for synthesis.")
 
-        # Update execution state.
-        state.status = AgentStatus.SYNTHESIS
-        state.termination_reason = reason
-        state.iteration += 1
-
-        self.logger.info("Starting synthesis | iteration=%d | reason=%s",state.iteration, reason)
-
         # Prepare the synthesis context.
         input_items = state.input_items.copy()
 
@@ -388,18 +404,30 @@ class Agent:
             ),
         })
 
-        estimated_input_tokens = (
-            self.token_estimator.estimate_request_tokens(
-                self.model_config.system_prompt,
-                input_items,
-                [],
-            )
+        # Give synthesis access to the full remaining token budget.
+        remaining_budget = self.execution_policy.get_remaining_synthesis_budget(state)
+
+        available_output_tokens = self._calculate_invocation_budget(
+            input_items, [], remaining_budget,
         )
+
+        if available_output_tokens < self.agent_config.min_output_tokens:
+            raise AgentTokenLimitError(
+                "Insufficient remaining token budget for synthesis."
+            )
+
+        # Count synthesis only after it passes the budget check.
+        state.status = AgentStatus.SYNTHESIS
+        state.termination_reason = reason
+        state.iteration += 1
+
+        self.logger.info("Starting synthesis | iteration=%d | reason=%s", state.iteration, reason)
 
         request = LLMRequest(
             config=self.model_config,
             input=input_items,
             tools=[],
+            max_output_tokens=available_output_tokens,
         )
 
         response = await self.llm_client.generate(request)
@@ -435,7 +463,9 @@ class Agent:
             if self.execution_policy.exceeds_repetition_limit(
                 state, fingerprint, admitted_counts[fingerprint]
             ):
-                batch.rejected_results[tool_call.call_id] = (ToolUtils.build_repetition_result(tool_call))
+                batch.rejected_results[tool_call.call_id] = (
+                    ToolUtils.build_repetition_result(tool_call)
+                )
             else:
                 batch.allowed_calls.append(tool_call)
                 admitted_counts[fingerprint] += 1
@@ -443,35 +473,27 @@ class Agent:
         return batch
 
     """
-    Compare estimated input tokens against actual provider usage.
+    Estimate the input consumption and calculate the maximum
+    affordable output tokens for the next invocation.
     """
-    def _log_token_estimation(
+    def _calculate_invocation_budget(
         self,
-        estimated_input_tokens: int,
-        response: LLMResponse,
-        iteration: int,
-    ) -> None:
+        input_items: ResponseInputParam,
+        tools: list[FunctionToolParam],
+        remaining_budget: int,
+    ) -> int:
 
-        if response.usage is None:
-            return
-
-        actual_input_tokens = response.usage.input_tokens
-
-        difference = estimated_input_tokens - actual_input_tokens
-
-        relative_error = (
-            difference / actual_input_tokens * 100
-            if actual_input_tokens > 0
-            else 0.0
+        estimated_input_tokens = (
+            self.token_estimator.estimate_request_tokens(
+                self.model_config.system_prompt,
+                input_items,
+                tools,
+            )
         )
 
-        self.logger.info(
-            "Token estimation | iteration=%d | "
-            "estimated=%d | actual=%d | "
-            "difference=%d | error=%.2f%%",
-            iteration,
-            estimated_input_tokens,
-            actual_input_tokens,
-            difference,
-            relative_error,
-        )
+        return self.execution_policy.calculate_available_output_tokens(
+                remaining_budget=remaining_budget,
+                estimated_input_tokens=estimated_input_tokens,
+                context_window=self.capabilities.context_window,
+                max_output_tokens=self.model_config.max_output_tokens,
+            )

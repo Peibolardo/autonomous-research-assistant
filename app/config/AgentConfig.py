@@ -11,6 +11,8 @@ Configure the execution limits for each agent run.
 - max_total_tokens: Total token budget for the run.
 - timeout_seconds: Deadline for the run in seconds.
 - synthesis_token_budget: Token reserve used to decide when to switch to final synthesis.
+- min_output_tokens: Minimum output allocation required before invoking the model.
+- input_safety_margin: Extra tokens reserved on top of each input estimate.
 """
 class AgentConfig(BaseSettings):
 
@@ -23,5 +25,7 @@ class AgentConfig(BaseSettings):
 
     max_total_tokens: int = Field(default=100_000, validation_alias="MAX_AGENT_TOKENS", gt=0 )
     synthesis_token_budget: int = Field(default=25_000, validation_alias="SYNTHEZISE_TOKENS", gt=0)
+    min_output_tokens: int = Field(default=1024, gt=0)
+    input_safety_margin: int = Field(default=2000, ge=0)
 
     timeout_seconds: float = Field(default=120,validation_alias="AGENT_TIMEOUT", gt=0)

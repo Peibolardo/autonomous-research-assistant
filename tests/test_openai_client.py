@@ -38,6 +38,7 @@ def llm_request() -> LLMRequest:
             }
         ),
         input=[{"role": "user", "content": "Summarize this."}],
+        max_output_tokens=128,
     )
 
 
@@ -51,6 +52,7 @@ def test_generate_maps_response_and_forwards_parameters(
 
     result = run(llm_client.generate(llm_request))
 
+    assert llm_request.config.max_output_tokens == 256
     assert result.id == "resp_test"
     assert result.model == "gpt-6-luna"
     assert result.status == "completed"
@@ -68,7 +70,7 @@ def test_generate_maps_response_and_forwards_parameters(
         model="gpt-6-luna",
         instructions="Summarize the findings.",
         input=[{"role": "user", "content": "Summarize this."}],
-        max_output_tokens=256,
+        max_output_tokens=128,
         reasoning={"effort": "low"},
         tools=[],
         store=False,

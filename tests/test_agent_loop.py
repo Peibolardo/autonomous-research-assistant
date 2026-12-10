@@ -6,12 +6,17 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai.types.responses import Response, ResponseFunctionToolCall
+from openai.types.responses.response import IncompleteDetails
 
 from app.agents.Agent import Agent
 from app.client.LLMClient import LLMClient
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
+from app.enums.AgentTerminationReason import AgentTerminationReason
+from app.exceptions.custom_exceptions.AgentExceptions import AgentTokenLimitError
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
+from app.infraestructure.TokenEstimator import TokenEstimator
+from app.models.agents.AgentState import AgentState
 from app.models.llms.LLMResponse import LLMResponse
 from app.models.TokenUsage import TokenUsage
 
@@ -253,3 +258,160 @@ def test_agent_blocks_equivalent_tool_call_and_warns_on_next_turn(
     assert blocked["output"] is None
     assert "repetition limit reached" in blocked["error"]
     assert {"role": "developer", "content": Agent.REPETITION_WARNING_PROMPT} in next_input
+
+
+
+@pytest.fixture
+def estimate_request(agent_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Mock:
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    monkeypatch.setattr(app.state.agent_config, "max_total_tokens", 220)
+    monkeypatch.setattr(app.state.agent_config, "synthesis_token_budget", 60)
+    monkeypatch.setattr(app.state.agent_config, "input_safety_margin", 10)
+    monkeypatch.setattr(app.state.agent_config, "min_output_tokens", 30)
+    estimate = Mock()
+    monkeypatch.setattr(TokenEstimator, "estimate_request_tokens", estimate)
+    return estimate
+
+
+def test_agent_reduces_output_allocation_as_usage_accumulates(
+    agent_client: TestClient,
+    create_response: AsyncMock,
+    completed_response: Response,
+    estimate_request: Mock,
+) -> None:
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    shared_config = app.state.model_config
+    original_config = shared_config.model_dump()
+    first_output = [completed_response.output[0], calculator_call("one", "1 + 1")]
+    create_response.side_effect = [
+        completed_response.model_copy(update={"output": first_output}),
+        completed_response,
+        completed_response,
+    ]
+    estimate_request.side_effect = [40, 60, 40]
+
+    first = agent_client.post("/agent/run", json={"message": "Calculate and finish."})
+    second = agent_client.post("/agent/run", json={"message": "Start over."})
+
+    assert first.status_code == second.status_code == 200
+    assert first.json()["iterations"] == 2
+    assert first.json()["usage"]["total_tokens"] == 64
+    assert second.json()["iterations"] == 1
+    assert [call.kwargs["max_output_tokens"] for call in create_response.await_args_list] == [
+        110, 58, 110,
+    ]
+    second_invocation = create_response.await_args_list[1].kwargs
+    _, estimated_input_items, estimated_tools = estimate_request.call_args_list[1].args
+    assert estimated_input_items[-1] == {
+        "role": "developer",
+        "content": Agent.PRE_SYNTHESIS_PROMPT,
+    }
+    assert second_invocation["input"][-1] == estimated_input_items[-1]
+    assert second_invocation["input"][1]["encrypted_content"] == "encrypted-context"
+    assert estimated_tools == second_invocation["tools"]
+    assert shared_config.model_dump() == original_config
+
+
+def test_agent_skips_rejected_execution_turn_and_uses_full_synthesis_budget(
+    agent_client: TestClient,
+    create_response: AsyncMock,
+    completed_response: Response,
+    estimate_request: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    monkeypatch.setattr(app.state.agent_config, "max_total_tokens", 140)
+    create_response.side_effect = [
+        completed_response.model_copy(update={"output": [calculator_call("one", "1 + 1")]}),
+        completed_response,
+    ]
+    estimate_request.side_effect = [40, 40, 20]
+
+    response = agent_client.post("/agent/run", json={"message": "Calculate and finish."})
+
+    assert response.status_code == 200
+    assert response.json()["termination_reason"] == "token_limit"
+    assert response.json()["iterations"] == 2
+    assert estimate_request.call_count == 3
+    assert create_response.await_count == 2
+    execution, synthesis = (call.kwargs for call in create_response.await_args_list)
+    assert execution["max_output_tokens"] == 30
+    assert execution["tools"]
+    assert synthesis["max_output_tokens"] == 78
+    assert synthesis["tools"] == []
+    _, synthesis_items, synthesis_tools = estimate_request.call_args.args
+    assert synthesis_tools == []
+    assert synthesis_items[-1]["content"].startswith(Agent.SYNTHESIS_PROMPT)
+    assert synthesis["input"][-1] == synthesis_items[-1]
+    assert all(item.get("content") != Agent.PRE_SYNTHESIS_PROMPT for item in synthesis_items)
+
+
+def test_rejected_synthesis_does_not_invoke_provider_or_increment_iteration(
+    agent_client: TestClient,
+    create_response: AsyncMock,
+    estimate_request: Mock,
+) -> None:
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    agent = Agent(
+        llm_client=app.state.llm_client,
+        config=app.state.model_config,
+        agent_config=app.state.agent_config,
+        tool_registry=app.state.tool_registry,
+        tool_executor=app.state.tool_executor,
+    )
+    state = AgentState(iteration=1, usage=TokenUsage(total_tokens=175))
+    estimate_request.return_value = 15
+
+    with pytest.raises(AgentTokenLimitError, match="Insufficient remaining token budget"):
+        asyncio.run(agent._synthesize(state, AgentTerminationReason.TOKEN_LIMIT))
+
+    assert state.iteration == 1
+    create_response.assert_not_awaited()
+
+
+@pytest.mark.parametrize("synthesis_incomplete", [False, True])
+def test_agent_synthesizes_after_limited_response_without_replaying_partial_output(
+    agent_client: TestClient,
+    create_response: AsyncMock,
+    completed_response: Response,
+    estimate_request: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    synthesis_incomplete: bool,
+) -> None:
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    execute = AsyncMock()
+    monkeypatch.setattr(app.state.tool_executor, "execute_tool", execute)
+    incomplete = completed_response.model_copy(update={
+        "status": "incomplete",
+        "incomplete_details": IncompleteDetails(reason="max_output_tokens"),
+        "output": [completed_response.output[0], calculator_call("unfinished", "1+1")],
+    })
+    create_response.side_effect = [
+        incomplete,
+        incomplete if synthesis_incomplete else completed_response,
+    ]
+    estimate_request.side_effect = [40, 30]
+
+    response = agent_client.post("/agent/run", json={"message": "Finish the research."})
+
+    assert create_response.await_count == 2
+    execute.assert_not_awaited()
+    synthesis = create_response.await_args_list[1].kwargs
+    assert synthesis["max_output_tokens"] == 148
+    assert len(synthesis["input"]) == 2
+    assert synthesis["input"][0] == {"role": "user", "content": "Finish the research."}
+    assert synthesis["input"][1]["role"] == "developer"
+    if synthesis_incomplete:
+        assert response.status_code == 502
+        assert response.json() == {"error": "Synthesis response status: incomplete"}
+    else:
+        assert response.status_code == 200
+        assert response.json()["status"] == "partial"
+        assert response.json()["termination_reason"] == "token_limit"
+        assert response.json()["usage"]["total_tokens"] == 64
+        assert response.json()["iterations"] == 2

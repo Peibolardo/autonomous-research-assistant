@@ -24,8 +24,8 @@ class OpenAIClient:
     """
     Function that sends one asynchronous request to the OpenAI Responses API.
 
-    Sends the input items and tool definitions, and maps the model configuration
-    to API parameters for system instructions, output token limit, and reasoning effort.
+    Sends the input items, tool definitions, and output token limit for this invocation.
+    Uses the model configuration for system instructions and reasoning effort.
     Uses store=False for caller-managed context and requests encrypted reasoning
     content so the caller can carry reasoning items into a later request.
 
@@ -46,7 +46,7 @@ class OpenAIClient:
                 model=request.config.model,
                 instructions=request.config.system_prompt,
                 input=request.input,
-                max_output_tokens=request.config.max_output_tokens,
+                max_output_tokens=request.max_output_tokens,
                 reasoning={"effort": request.config.reasoning_effort},
                 tools=request.tools,
                 # Encrypted reasoning can be reused when storage is disabled.

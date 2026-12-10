@@ -58,12 +58,8 @@ class TokenEstimator:
 
     """
     Estimate the tokens consumed by the accumulated input items.
-
-    Encrypted reasoning content is excluded because tokenizing
-    its ciphertext does not accurately represent the underlying
-    reasoning token consumption.
-
-    The original input items remain unchanged.
+    Skip encrypted reasoning content because ciphertext is a poor estimate of reasoning tokens.
+    Preserve the original input items for the provider request.
     """
     def estimate_input_items_tokens(
         self,
@@ -96,17 +92,9 @@ class TokenEstimator:
         tools: list[FunctionToolParam],
     ) -> int:
 
-        instructions_tokens = self.count_tokens(
-            system_prompt
-        )
-
-        input_tokens = self.estimate_input_items_tokens(
-            input_items,
-        )
-
-        tool_tokens = self.estimate_tool_tokens(
-            tools
-        )
+        instructions_tokens = self.count_tokens(system_prompt)
+        input_tokens = self.estimate_input_items_tokens(input_items)
+        tool_tokens = self.estimate_tool_tokens(tools)
 
         return (
             instructions_tokens

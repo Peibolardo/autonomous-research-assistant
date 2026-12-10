@@ -62,3 +62,44 @@ class AgentExecutionPolicy:
             state.get_tool_call_count(fingerprint) + admitted_calls
             >= self.config.max_identical_tool_calls
         )
+
+
+    """
+    Return the tokens left for synthesis after subtracting the run's recorded usage.
+    """
+    def get_remaining_synthesis_budget(self, state: AgentState) -> int:
+
+        used_tokens = state.usage.total_tokens if state.usage is not None else 0
+        return self.config.max_total_tokens - used_tokens
+
+
+    """
+    Return the tokens left for execution after reserving the configured synthesis budget.
+    """
+    def get_remaining_execution_budget(self, state: AgentState) -> int:
+
+        return self.get_remaining_synthesis_budget(state) - self.config.synthesis_token_budget
+
+    """
+    Subtract the input estimate and safety margin from the budget and context window.
+    Return the smallest of those two limits and the model's output limit.
+    A result of zero or less means there is no room for output.
+    """
+    def calculate_available_output_tokens(
+        self,
+        remaining_budget: int,
+        estimated_input_tokens: int,
+        context_window: int,
+        max_output_tokens: int,
+    ) -> int:
+
+        reserved_input_tokens = (
+            estimated_input_tokens
+            + self.config.input_safety_margin
+        )
+
+        return min(
+            remaining_budget - reserved_input_tokens,
+            context_window - reserved_input_tokens,
+            max_output_tokens,
+        )
