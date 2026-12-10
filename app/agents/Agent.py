@@ -22,6 +22,7 @@ from app.exceptions.custom_exceptions.AgentExceptions import (
     AgentTimeoutError,
     AgentTokenLimitError,
 )
+from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.AgentMappers import AgentMappers
 from app.mappers.ToolMappers import ToolMappers
 from app.models.agents.AgentState import AgentState
@@ -90,6 +91,8 @@ class Agent:
         # Initialize policy to have the checks
         self.execution_policy = AgentExecutionPolicy(agent_config)
 
+        # Initialize the tokenizer for the configured model.
+        self.token_estimator = TokenEstimator(self.model_config.model)
 
 
     """
@@ -221,6 +224,13 @@ class Agent:
                     "content": self.PRE_SYNTHESIS_PROMPT,
                 })
 
+            # Estimate from the input items before request validation wraps nested lists.
+            estimated_input_tokens = self.token_estimator.estimate_request_tokens(
+                self.model_config.system_prompt,
+                input_items,
+                tools,
+            )
+
             request = LLMRequest(
                 config=self.model_config,
                 input=input_items,
@@ -254,6 +264,7 @@ class Agent:
 
                 self.logger.info("Agent completed after %d iterations", state.iteration)
 
+                # Compare the estimate with provider usage when it is available.
                 state.status = AgentStatus.COMPLETED
                 state.termination_reason = AgentTerminationReason.NATURAL_COMPLETION
 
@@ -377,6 +388,14 @@ class Agent:
             ),
         })
 
+        estimated_input_tokens = (
+            self.token_estimator.estimate_request_tokens(
+                self.model_config.system_prompt,
+                input_items,
+                [],
+            )
+        )
+
         request = LLMRequest(
             config=self.model_config,
             input=input_items,
@@ -422,3 +441,37 @@ class Agent:
                 admitted_counts[fingerprint] += 1
 
         return batch
+
+    """
+    Compare estimated input tokens against actual provider usage.
+    """
+    def _log_token_estimation(
+        self,
+        estimated_input_tokens: int,
+        response: LLMResponse,
+        iteration: int,
+    ) -> None:
+
+        if response.usage is None:
+            return
+
+        actual_input_tokens = response.usage.input_tokens
+
+        difference = estimated_input_tokens - actual_input_tokens
+
+        relative_error = (
+            difference / actual_input_tokens * 100
+            if actual_input_tokens > 0
+            else 0.0
+        )
+
+        self.logger.info(
+            "Token estimation | iteration=%d | "
+            "estimated=%d | actual=%d | "
+            "difference=%d | error=%.2f%%",
+            iteration,
+            estimated_input_tokens,
+            actual_input_tokens,
+            difference,
+            relative_error,
+        )
