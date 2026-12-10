@@ -7,9 +7,9 @@ from pydantic import ValidationError
 
 from app.config.AgentConfig import AgentConfig
 from app.infraestructure.TokenEstimator import TokenEstimator
-from app.models.agents.AgentState import AgentState
-from app.models.TokenUsage import TokenUsage
+from app.models.metrics.TokenUsage import TokenUsage
 from app.policies.AgentExecutionPolicy import AgentExecutionPolicy
+from app.state.AgentState import AgentState
 
 
 @pytest.mark.parametrize("model", ["gpt-4o", "unsupported-test-model"])

@@ -1,6 +1,6 @@
 from app.config.AgentConfig import AgentConfig
 from app.exceptions.custom_exceptions.AgentExceptions import AgentTokenLimitError
-from app.models.agents.AgentState import AgentState
+from app.state.AgentState import AgentState
 
 """
 Evaluate execution budgets and decide when the agent should switch to synthesis.

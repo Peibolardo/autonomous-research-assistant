@@ -1,6 +1,6 @@
 from app.dto.agents.AgentResponse import AgentResponse
-from app.models.agents.AgentState import AgentState
 from app.models.llms.LLMResponse import LLMResponse
+from app.state.AgentState import AgentState
 
 """
 Translate agent run state and model responses into the API response.

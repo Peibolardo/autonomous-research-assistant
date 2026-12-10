@@ -18,7 +18,7 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMRateLimitError,
 )
 from app.models.llms.LLMRequest import LLMRequest
-from app.models.TokenUsage import TokenUsage
+from app.models.metrics.TokenUsage import TokenUsage
 
 
 @pytest.fixture

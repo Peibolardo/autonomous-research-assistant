@@ -11,8 +11,8 @@ from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.enums.ToolExecutionStatus import ToolExecutionStatus
 from app.mappers.ToolMappers import ToolMappers
-from app.models.agents.AgentState import AgentState
-from app.models.agents.TimeDistribution import TimeDistribution
+from app.models.metrics.TimeDistribution import TimeDistribution
+from app.state.AgentState import AgentState
 from app.tools.implementations.calculator.CalculatorParameters import CalculatorParameters
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
 from app.tools.ToolBatchExecutor import ToolBatchExecutor

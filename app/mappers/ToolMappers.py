@@ -4,9 +4,9 @@ from openai.types.responses import ResponseOutputItem
 from openai.types.responses.response_input_param import FunctionCallOutput
 
 from app.dto.tools.ToolCall import ToolCall
-from app.dto.tools.ToolExecutionMetric import ToolExecutionMetrics
 from app.dto.tools.ToolResult import ToolResult
 from app.enums.ToolExecutionStatus import ToolExecutionStatus
+from app.models.metrics.ToolExecutionMetric import ToolExecutionMetrics
 
 """
 Translate between Responses API tool items and the application's tool DTOs.

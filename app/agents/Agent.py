@@ -25,11 +25,11 @@ from app.exceptions.custom_exceptions.AgentExceptions import (
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.AgentMappers import AgentMappers
 from app.mappers.ToolMappers import ToolMappers
-from app.models.agents.AgentState import AgentState
 from app.models.llms.LLMRequest import LLMRequest
 from app.models.llms.LLMResponse import LLMResponse
 from app.models.ToolBatch import ToolBatch
 from app.policies.AgentExecutionPolicy import AgentExecutionPolicy
+from app.state.AgentState import AgentState
 from app.tools.ToolBatchExecutor import ToolBatchExecutor
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry

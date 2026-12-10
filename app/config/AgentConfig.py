@@ -28,4 +28,9 @@ class AgentConfig(BaseSettings):
     min_output_tokens: int = Field(default=1024, gt=0)
     input_safety_margin: int = Field(default=2000, ge=0)
 
+    summary_max_output_tokens: int = 2000
+    context_compression_threshold: int = 15000
+    recent_iterations_to_preserve: int = 1
+    max_context_compressions: int = 3
+
     timeout_seconds: float = Field(default=120,validation_alias="AGENT_TIMEOUT", gt=0)

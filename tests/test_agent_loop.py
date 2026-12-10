@@ -16,9 +16,9 @@ from app.enums.AgentTerminationReason import AgentTerminationReason
 from app.exceptions.custom_exceptions.AgentExceptions import AgentTokenLimitError
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
 from app.infraestructure.TokenEstimator import TokenEstimator
-from app.models.agents.AgentState import AgentState
 from app.models.llms.LLMResponse import LLMResponse
-from app.models.TokenUsage import TokenUsage
+from app.models.metrics.TokenUsage import TokenUsage
+from app.state.AgentState import AgentState
 
 
 def calculator_call(call_id: str, expression: str) -> ResponseFunctionToolCall:

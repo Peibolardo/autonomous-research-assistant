@@ -1,17 +1,15 @@
-from openai.types.responses import ResponseInputParam
 from pydantic import BaseModel, Field
 
-from app.dto.tools.ToolExecutionCount import ToolExecutionCount
-from app.dto.tools.ToolExecutionMetric import ToolExecutionMetrics
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
-from app.models.agents.TimeDistribution import TimeDistribution
-from app.models.TokenUsage import TokenUsage
+from app.models.metrics.TimeDistribution import TimeDistribution
+from app.models.metrics.TokenUsage import TokenUsage
+from app.models.metrics.ToolExecutionCount import ToolExecutionCount
+from app.models.metrics.ToolExecutionMetric import ToolExecutionMetrics
 
 """
-Keep the state for a single agent run.
+Keep the execution state for an agent run.
 
-- input_items: Ordered model inputs, replayed output items, and tool results.
 - iteration: One-based index of the current model call.
 - usage: Running token totals, or None until a response reports usage.
 - tool_calls_count: Number of tool calls executed in this run.
@@ -21,11 +19,7 @@ Keep the state for a single agent run.
 - execution_times and total_time: Timing for this run, in seconds.
 - tool_execution_count and tool_executions: Observed outcomes and their counts.
 """
-class AgentState(BaseModel):
-
-    input_items: ResponseInputParam = Field(
-        default_factory=list
-    )
+class ExecutionState(BaseModel):
 
     iteration: int = 1
     usage: TokenUsage | None = None

@@ -10,7 +10,7 @@ from openai.types.responses import Response, ResponseFunctionToolCall
 from app.agents.Agent import Agent
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
-from app.models.agents.AgentState import AgentState
+from app.state.AgentState import AgentState
 from app.tools.ToolBatchExecutor import ToolBatchExecutor
 
 

@@ -11,7 +11,7 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
 from app.mappers.ToolMappers import ToolMappers
 from app.models.llms.LLMRequest import LLMRequest
 from app.models.llms.LLMResponse import LLMResponse
-from app.models.TokenUsage import TokenUsage
+from app.models.metrics.TokenUsage import TokenUsage
 
 
 class OpenAIClient:
