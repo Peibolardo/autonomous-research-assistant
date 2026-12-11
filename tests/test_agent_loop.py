@@ -510,3 +510,88 @@ def test_agent_compression_keeps_recent_tool_context(
     else:
         assert replayed_calls == [recent.call_id]
         assert next_input[1]["content"] == "Previous research summary:\nTest answer"
+
+
+
+@pytest.mark.parametrize(
+    ("remaining_budget", "context_window", "provider_limit", "expected_summary_limit"),
+    [
+        (220, 500, 256, 20),
+        (219, 500, 256, None),
+        (220, 139, 256, None),
+        (220, 500, 19, None),
+    ],
+)
+def test_compression_reserves_next_research_invocation(
+    agent_client: TestClient,
+    estimate_request: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    remaining_budget: int,
+    context_window: int,
+    provider_limit: int,
+    expected_summary_limit: int | None,
+) -> None:
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    agent = Agent(
+        llm_client=app.state.llm_client,
+        config=app.state.model_config.model_copy(update={"max_output_tokens": provider_limit}),
+        agent_config=app.state.agent_config,
+        tool_registry=app.state.tool_registry,
+        tool_executor=app.state.tool_executor,
+    )
+    agent.capabilities = agent.capabilities.model_copy(update={"context_window": context_window})
+    monkeypatch.setattr(agent.agent_config, "max_total_tokens", remaining_budget + 60 + 40)
+    monkeypatch.setattr(agent.agent_config, "min_output_tokens", 20)
+    monkeypatch.setattr(agent.agent_config, "summary_max_output_tokens", 30)
+
+    research = ResearchState(
+        request_message="Research question", summary="Prior summary to replace",
+    )
+    research.register_iteration([{"role": "assistant", "content": "Older research to replace"}], 1)
+    research.register_iteration([{"role": "assistant", "content": "Recent research to keep"}], 1)
+    state = AgentState(
+        execution=ExecutionState(usage=TokenUsage(total_tokens=40)),
+        research=research,
+    )
+    original_research = research.model_dump()
+    summary_context = agent.summary_service.build_context(research)
+    next_context = agent._build_research_context(
+        research, repetition_detected=True, last_execution_iteration=True, after_compression=True,
+    )
+    tools = agent.tool_registry.get_definitions()
+    assert tools
+    estimate_request.side_effect = [80, 50]
+    summarize = AsyncMock(return_value=LLMResponse(
+        id="summary",
+        model=agent.model_config.model,
+        status="completed",
+        output_text="Brief",
+        output_items=[],
+        usage=None,
+    ))
+    monkeypatch.setattr(agent.summary_service, "summarize", summarize)
+
+    asyncio.run(agent._trigger_summarization(state, next_context, tools))
+
+    assert estimate_request.call_args_list[0].args == (
+        agent.model_config.system_prompt,
+        [
+            {"role": "user", "content": "Research question"},
+            {"role": "assistant", "content": "Previous research summary:\n"},
+            {"role": "assistant", "content": "Recent research to keep"},
+            {"role": "developer", "content": Agent.REPETITION_WARNING_PROMPT},
+            {"role": "developer", "content": Agent.PRE_SYNTHESIS_PROMPT},
+        ],
+        tools,
+    )
+    if expected_summary_limit is None:
+        summarize.assert_not_awaited()
+        assert state.execution.context_compressions == 0
+        assert research.model_dump() == original_research
+    else:
+        # Reserve 80 input + 30 summary + 10 margin + 20 output for research.
+        # The summarizer then has 80 tokens: 50 input + 10 margin + 20 output.
+        summarize.assert_awaited_once_with(summary_context, expected_summary_limit)
+        assert state.execution.context_compressions == 1
+        assert research.summary == "Brief"

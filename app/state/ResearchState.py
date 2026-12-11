@@ -50,8 +50,9 @@ class ResearchState(BaseModel):
 
     """
     Assemble the original request, summary, and remaining research in order.
+    For a compression estimate, use an empty summary and keep only recent iterations.
     """
-    def build_context(self) -> ResponseInputParam:
+    def build_context(self, after_compression: bool = False) -> ResponseInputParam:
 
         context: ResponseInputParam = [
             {
@@ -60,16 +61,19 @@ class ResearchState(BaseModel):
             }
         ]
 
-        if self.summary:
+        if self.summary or after_compression:
+
+            summary = "" if after_compression else self.summary
 
             context.append({
                 "role": "assistant",
                 "content": (
-                    f"Previous research summary:\n{self.summary}"
+                    f"Previous research summary:\n{summary}"
                 ),
             })
 
-        context.extend(self.unsummarized_items)
+        if not after_compression:
+            context.extend(self.unsummarized_items)
 
         for iteration_items in self.recent_iterations:
 

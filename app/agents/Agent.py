@@ -211,24 +211,13 @@ class Agent:
 
             self.execution_policy.validate_remaining_token_budget(state.execution)
 
-            # Keep per-turn instructions out of the replayed conversation history.
-            context = state.research.build_context()
+            context = self._build_research_context(
+                state.research,
+                repetition_detected,
+                iteration == execution_limit,
+            )
 
-            # Warn the model about repetitions from the previous batch.
-            if repetition_detected:
-                context.append({
-                    "role": "developer",
-                    "content": self.REPETITION_WARNING_PROMPT,
-                })
-
-                repetition_detected = False
-
-            # Add the pre-synthesis instruction on the last tool-enabled turn.
-            if iteration == execution_limit:
-                context.append({
-                    "role": "developer",
-                    "content": self.PRE_SYNTHESIS_PROMPT,
-                })
+            repetition_detected = False
 
             remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
 
@@ -401,7 +390,13 @@ class Agent:
                     state.execution, unsummarized_tokens,
                 )
             ):
-                await self._trigger_summarization(state)
+                next_context = self._build_research_context(
+                    state.research,
+                    repetition_detected,
+                    iteration + 1 == execution_limit,
+                    after_compression=True,
+                )
+                await self._trigger_summarization(state, next_context, tools)
 
 
         self.logger.warning("Agent reached its iteration limit of %d", execution_limit)
@@ -509,6 +504,37 @@ class Agent:
         return batch
 
     """
+    Build research context with any temporary instructions for the upcoming turn.
+    Keep those instructions out of the stored research history.
+    """
+    def _build_research_context(
+        self,
+        research: ResearchState,
+        repetition_detected: bool,
+        last_execution_iteration: bool,
+        *,
+        after_compression: bool = False,
+    ) -> ResponseInputParam:
+
+        context = research.build_context(after_compression=after_compression)
+
+        # Warn the model about repetitions from the previous batch.
+        if repetition_detected:
+            context.append({
+                "role": "developer",
+                "content": self.REPETITION_WARNING_PROMPT,
+            })
+
+        # Add the pre-synthesis instruction on the last tool-enabled turn.
+        if last_execution_iteration:
+            context.append({
+                "role": "developer",
+                "content": self.PRE_SYNTHESIS_PROMPT,
+            })
+
+        return context
+
+    """
     Estimate the input consumption and calculate the maximum
     affordable output tokens for the next invocation using its system prompt.
     """
@@ -538,18 +564,51 @@ class Agent:
             )
 
     """
-    Summarize older research within the execution budget.
+    Reserve capacity for the next research turn before requesting a summary.
     Replace older items only when a completed summary reduces the active context.
     """
-    async def _trigger_summarization(self, state: AgentState) -> None:
+    async def _trigger_summarization(
+        self,
+        state: AgentState,
+        next_context: ResponseInputParam,
+        tools: list[FunctionToolParam],
+    ) -> None:
 
-        # Build the context for summarization
+        remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
+
+        # The placeholder includes the summary prefix. Reserve space for its generated text.
+        next_input_tokens = (
+            self.token_estimator.estimate_request_tokens(
+                self.model_config.system_prompt, next_context, tools,
+            )
+            + self.agent_config.summary_max_output_tokens
+        )
+        min_output_tokens = self.agent_config.min_output_tokens
+
+        next_available_output_tokens = self.execution_policy.calculate_available_output_tokens(
+            remaining_budget=remaining_budget,
+            estimated_input_tokens=next_input_tokens,
+            context_window=self.capabilities.context_window,
+            max_output_tokens=self.model_config.max_output_tokens,
+        )
+
+        if next_available_output_tokens < min_output_tokens:
+            self.logger.warning(
+                "Insufficient capacity for research after compression | available_output=%d",
+                next_available_output_tokens,
+            )
+            return
+
+        next_invocation_cost = (
+            next_input_tokens + self.agent_config.input_safety_margin + min_output_tokens
+        )
+
+        compression_budget = remaining_budget - next_invocation_cost
+
         context_to_summarize = self.summary_service.build_context(state.research)
-
-        remaining_budget = (self.execution_policy.get_remaining_execution_budget(state.execution))
-
+        
         available_output_tokens = self._calculate_invocation_budget(
-            context_to_summarize, [], remaining_budget, self.summary_service.SUMMARY_PROMPT,
+            context_to_summarize, [], compression_budget, self.summary_service.SUMMARY_PROMPT,
         )
 
         available_output_tokens = min(
@@ -558,16 +617,21 @@ class Agent:
         )
 
         # Skip compression when the invocation cannot meet the output minimum.
-        if available_output_tokens < self.agent_config.min_output_tokens:
+        if available_output_tokens < min_output_tokens:
 
-            self.logger.warning("Insufficient budget for context compression | available_output=%d",available_output_tokens)
+            self.logger.warning(
+                "Insufficient compression budget after reserving research | available_output=%d",
+                available_output_tokens,
+            )
             return
 
         state.execution.context_compressions += 1
 
         try:
-            response = await self.summary_service.summarize(context_to_summarize, available_output_tokens)
-            
+            response = await self.summary_service.summarize(
+                context_to_summarize, available_output_tokens,
+            )
+
         except (
             LLMConnectionError,
             LLMRateLimitError,
