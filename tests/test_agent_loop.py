@@ -2,9 +2,11 @@ import asyncio
 import json
 from unittest.mock import AsyncMock, Mock
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from openai import APIConnectionError
 from openai.types.responses import Response, ResponseFunctionToolCall
 from openai.types.responses.response import IncompleteDetails
 
@@ -15,6 +17,7 @@ from app.dto.tools.ToolResult import ToolResult
 from app.enums.AgentTerminationReason import AgentTerminationReason
 from app.exceptions.custom_exceptions.AgentExceptions import AgentTokenLimitError
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
+from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.models.llms.LLMResponse import LLMResponse
 from app.models.metrics.TokenUsage import TokenUsage
@@ -452,3 +455,58 @@ def test_agent_synthesizes_after_limited_response_without_replaying_partial_outp
         assert response.json()["termination_reason"] == "token_limit"
         assert response.json()["usage"]["total_tokens"] == 64
         assert response.json()["iterations"] == 2
+
+
+@pytest.mark.parametrize("provider_failure", [False, True])
+def test_agent_compression_keeps_recent_tool_context(
+    agent_client: TestClient,
+    create_response: AsyncMock,
+    completed_response: Response,
+    monkeypatch: pytest.MonkeyPatch,
+    provider_failure: bool,
+) -> None:
+    app = agent_client.app
+    assert isinstance(app, FastAPI)
+    monkeypatch.setattr(app.state.agent_config, "max_iterations", 4)
+    monkeypatch.setattr(app.state.agent_config, "context_compression_threshold", 1)
+    monkeypatch.setattr(app.state.agent_config, "recent_iterations_to_preserve", 1)
+
+    older = calculator_call("older", "1 + 1")
+    recent = calculator_call("recent", "2 + 2")
+    failed_summary = APIConnectionError(
+        request=httpx2.Request("POST", "https://api.openai.com/v1/responses")
+    )
+    create_response.side_effect = [
+        completed_response.model_copy(update={"output": [completed_response.output[0], older]}),
+        completed_response.model_copy(update={"output": [recent]}),
+        failed_summary if provider_failure else completed_response,
+        completed_response,
+    ]
+
+    response = agent_client.post("/agent/run", json={"message": "Compare the results."})
+
+    assert response.status_code == 200
+    assert response.json()["iterations"] == 3
+    assert response.json()["usage"]["total_tokens"] == (96 if provider_failure else 128)
+    assert create_response.await_count == 4
+
+    summary_request = create_response.await_args_list[2].kwargs
+    assert summary_request["instructions"] == SummaryService.SUMMARY_PROMPT
+    assert summary_request["tools"] == []
+    summary_input = json.loads(summary_request["input"][0]["content"])
+    assert summary_input["original_request"] == "Compare the results."
+    older_reasoning = summary_input["research_items"][0]
+    assert older_reasoning["type"] == "reasoning"
+    assert "encrypted_content" not in older_reasoning
+    assert summary_input["research_items"][1]["call_id"] == older.call_id
+
+    next_input = create_response.await_args_list[3].kwargs["input"]
+    replayed_calls = [
+        item["call_id"] for item in next_input if item.get("type") == "function_call"
+    ]
+    if provider_failure:
+        assert replayed_calls == [older.call_id, recent.call_id]
+        assert next_input[1]["encrypted_content"] == "encrypted-context"
+    else:
+        assert replayed_calls == [recent.call_id]
+        assert next_input[1]["content"] == "Previous research summary:\nTest answer"

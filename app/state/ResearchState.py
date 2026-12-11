@@ -6,9 +6,9 @@ Keep the request and research context for one agent run.
 
 - request_message: Original user request.
 - summary: Research summary, initially empty.
-- iteration_items: Complete items for the last iteration.
-- unsummarized_items: Items that have not been summarized.
-- execution_history: Reserved for the complete research history.
+- recent_iterations: Recent batches of model output and tool results kept in full.
+- unsummarized_items: Older items eligible for summarization.
+- execution_history: Complete history of recorded iterations.
 - generated_document_ids: Reserved for references to generated documents.
 """
 class ResearchState(BaseModel):
@@ -32,23 +32,24 @@ class ResearchState(BaseModel):
     )
 
     """
-    Register a completed research iteration while preserving
-    the previous iteration for future summarization.
+    Record a completed iteration and move batches outside the recent window to older context.
     """
-    def register_iteration(self, items: ResponseInputParam, recent_iterations_to_preserve: int) -> None:
+    def register_iteration(
+        self,
+        items: ResponseInputParam,
+        recent_iterations_to_preserve: int,
+    ) -> None:
 
-        self.unsummarized_items.extend(self.iteration_items)
-
+        self.recent_iterations.append(items.copy())
         self.execution_history.extend(items)
 
         while len(self.recent_iterations) > recent_iterations_to_preserve:
 
             oldest_iteration = self.recent_iterations.pop(0)
-
             self.unsummarized_items.extend(oldest_iteration)
 
     """
-    Build the context to send to the LLM
+    Assemble the original request, summary, and remaining research in order.
     """
     def build_context(self) -> ResponseInputParam:
 
@@ -75,3 +76,27 @@ class ResearchState(BaseModel):
             context.extend(iteration_items)
 
         return context
+
+
+    """
+    Store the updated summary and clear the older items it replaces from the active context.
+    """
+    def update_summary(self, summary: str) -> None:
+
+        self.summary = summary
+
+        self.unsummarized_items.clear()
+
+    """
+    Return all research items that have not yet been summarized,
+    including the protected recent iterations.
+    """
+    def get_unsummarized_items(self) -> ResponseInputParam:
+
+        items = self.unsummarized_items.copy()
+
+        for iteration_items in self.recent_iterations:
+
+            items.extend(iteration_items)
+
+        return items

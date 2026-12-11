@@ -51,7 +51,12 @@ class AgentExecutionPolicy:
     """
     Check the repetition limit using completed attempts and calls admitted in this batch.
     """
-    def exceeds_repetition_limit(self, state: ExecutionState, fingerprint: str, admitted_calls: int = 0) -> bool:
+    def exceeds_repetition_limit(
+        self,
+        state: ExecutionState,
+        fingerprint: str,
+        admitted_calls: int = 0,
+    ) -> bool:
 
         return (
             state.get_tool_call_count(fingerprint) + admitted_calls
@@ -99,6 +104,9 @@ class AgentExecutionPolicy:
             max_output_tokens,
         )
 
+    """
+    Check whether the unsummarized context meets the threshold and a compression attempt remains.
+    """
     def should_summary_context(self, state: ExecutionState, unsummarized_tokens: int) -> bool:
 
         return (

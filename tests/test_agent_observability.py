@@ -30,15 +30,16 @@ def test_agent_state_initializes_independent_execution_and_research_state() -> N
     assert first.execution.usage is second.execution.usage is None
     assert first.research.request_message == "First request"
     first.execution.register_tool_call("calculator")
-    first.research.input_items.append({"role": "user", "content": "First request"})
-    first.research.execution_history.append({"role": "user", "content": "Past request"})
+    first.research.register_iteration([{"role": "user", "content": "Past request"}], 1)
+    first.research.register_iteration([{"role": "user", "content": "Recent request"}], 1)
     first.research.generated_document_ids.append("first-document")
 
     assert second.execution.tool_call_history == {}
     assert second.research.model_dump() == {
         "request_message": "Second request",
         "summary": "",
-        "input_items": [],
+        "recent_iterations": [],
+        "unsummarized_items": [],
         "execution_history": [],
         "generated_document_ids": [],
     }

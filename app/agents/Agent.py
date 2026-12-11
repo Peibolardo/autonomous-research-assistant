@@ -22,6 +22,12 @@ from app.exceptions.custom_exceptions.AgentExceptions import (
     AgentTimeoutError,
     AgentTokenLimitError,
 )
+from app.exceptions.custom_exceptions.LLMExceptions import (
+    LLMConnectionError,
+    LLMProviderError,
+    LLMRateLimitError,
+)
+from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.AgentMappers import AgentMappers
 from app.mappers.ToolMappers import ToolMappers
@@ -95,6 +101,11 @@ class Agent:
 
         # Initialize the tokenizer for the configured model.
         self.token_estimator = TokenEstimator(self.model_config.model)
+
+        # Reuse the model client and run settings when compressing research context.
+        self.summary_service = SummaryService(
+            self.llm_client, self.model_config, self.agent_config,
+        )
 
 
     """
@@ -222,7 +233,9 @@ class Agent:
             remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
 
             # Estimate the output budget after reserving tokens for synthesis.
-            available_output_tokens = self._calculate_invocation_budget(context, tools, remaining_budget,)
+            available_output_tokens = self._calculate_invocation_budget(
+                context, tools, remaining_budget,
+            )
 
             # Use synthesis when the tool-enabled invocation cannot meet the output minimum.
             if available_output_tokens < self.agent_config.min_output_tokens:
@@ -254,7 +267,7 @@ class Agent:
             response = await self.llm_client.generate(request)
 
             state.execution.execution_times.llm_execution_time += response.execution_time
-            
+
             # Add reported usage to the run totals.
             if response.usage is not None:
                 state.execution.accumulate_usage(response.usage)
@@ -263,7 +276,10 @@ class Agent:
 
             # Synthesize from the existing context if the model hits its output token limit.
             if response.status != "completed":
-                if (response.status == "incomplete" and response.incomplete_reason == "max_output_tokens"):
+                if (
+                    response.status == "incomplete"
+                    and response.incomplete_reason == "max_output_tokens"
+                ):
                     self.logger.warning(
                         "LLM response reached its output token limit | iteration=%d",
                         state.execution.iteration,
@@ -271,7 +287,11 @@ class Agent:
 
                     return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT)
 
-                self.logger.error("LLM response incomplete or failed | status=%s | reason=%s",response.status, response.incomplete_reason)
+                self.logger.error(
+                    "LLM response incomplete or failed | status=%s | reason=%s",
+                    response.status,
+                    response.incomplete_reason,
+                )
                 raise AgentExecutionError(f"LLM response status: {response.status}")
 
             # Check natural completion inside the iterations
@@ -301,7 +321,7 @@ class Agent:
                     AgentTerminationReason.TOOL_CALL_LIMIT,
                 )
 
-            # Replay the output items before appending their matching tool results. Add output items to the iteration
+            # Record model output before appending the matching tool results.
             iteration_items = cast(
                 ResponseInputParam,
                 [
@@ -310,6 +330,7 @@ class Agent:
                 ],
             )
 
+            # Start timing when the batch has calls to execute.
             batch_start = perf_counter() if batch.allowed_calls else None
 
             try:
@@ -358,21 +379,29 @@ class Agent:
 
                 state.execution.register_tool_execution(metric)
 
-                # Append every tool result for the actual iteration items 
+                # Keep each tool result with the output items from this iteration.
                 iteration_items.append(ToolMappers.map_tool_result(result))
 
             repetition_detected = batch.repetition_detected
 
-            state.research.register_iteration(iteration_items, self.agent_config.recent_iterations_to_preserve)
-
-            unsummarized_tokens = (
-                self.token_estimator.estimate_input_items_tokens(state.research.unsummarized_items + state.research.iteration_items)
+            # Store the completed iteration before checking the active context size.
+            state.research.register_iteration(
+                iteration_items, self.agent_config.recent_iterations_to_preserve,
             )
 
-            # Trigger summary
-            if self.execution_policy.should_summary_context(state.execution, unsummarized_tokens):
-                ...
-                
+            unsummarized_tokens = self.token_estimator.estimate_input_items_tokens(
+                state.research.get_unsummarized_items()
+            )
+
+            # Compress older research when another tool-enabled invocation remains.
+            if (
+                iteration < execution_limit
+                and state.research.unsummarized_items
+                and self.execution_policy.should_summary_context(
+                    state.execution, unsummarized_tokens,
+                )
+            ):
+                await self._trigger_summarization(state)
 
 
         self.logger.warning("Agent reached its iteration limit of %d", execution_limit)
@@ -413,9 +442,8 @@ class Agent:
         # Give synthesis access to the full remaining token budget.
         remaining_budget = self.execution_policy.get_remaining_synthesis_budget(state.execution)
 
-        available_output_tokens = self._calculate_invocation_budget(
-            context, [], remaining_budget,
-        )
+        # Estimate the output budget for the synthesis context.
+        available_output_tokens = self._calculate_invocation_budget(context, [], remaining_budget)
 
         if available_output_tokens < self.agent_config.min_output_tokens:
             raise AgentTokenLimitError(
@@ -482,18 +510,21 @@ class Agent:
 
     """
     Estimate the input consumption and calculate the maximum
-    affordable output tokens for the next invocation.
+    affordable output tokens for the next invocation using its system prompt.
     """
     def _calculate_invocation_budget(
         self,
         input_items: ResponseInputParam,
         tools: list[FunctionToolParam],
         remaining_budget: int,
+        specific_system_prompt: str | None = None,
     ) -> int:
 
         estimated_input_tokens = (
             self.token_estimator.estimate_request_tokens(
-                self.model_config.system_prompt,
+                specific_system_prompt
+                if specific_system_prompt is not None
+                else self.model_config.system_prompt,
                 input_items,
                 tools,
             )
@@ -505,3 +536,83 @@ class Agent:
                 context_window=self.capabilities.context_window,
                 max_output_tokens=self.model_config.max_output_tokens,
             )
+
+    """
+    Summarize older research within the execution budget.
+    Replace older items only when a completed summary reduces the active context.
+    """
+    async def _trigger_summarization(self, state: AgentState) -> None:
+
+        # Build the context for summarization
+        context_to_summarize = self.summary_service.build_context(state.research)
+
+        remaining_budget = (self.execution_policy.get_remaining_execution_budget(state.execution))
+
+        available_output_tokens = self._calculate_invocation_budget(
+            context_to_summarize, [], remaining_budget, self.summary_service.SUMMARY_PROMPT,
+        )
+
+        available_output_tokens = min(
+            available_output_tokens,
+            self.agent_config.summary_max_output_tokens,
+        )
+
+        # Skip compression when the invocation cannot meet the output minimum.
+        if available_output_tokens < self.agent_config.min_output_tokens:
+
+            self.logger.warning("Insufficient budget for context compression | available_output=%d",available_output_tokens)
+            return
+
+        state.execution.context_compressions += 1
+
+        try:
+            response = await self.summary_service.summarize(context_to_summarize, available_output_tokens)
+            
+        except (
+            LLMConnectionError,
+            LLMRateLimitError,
+            LLMProviderError,
+        ) as exc:
+
+            self.logger.warning(
+                "Context compression failed | error=%s | "
+                "Preserving original research context.",
+                type(exc).__name__,
+            )
+
+            return
+
+        state.execution.execution_times.llm_execution_time += (response.execution_time)
+
+        if response.usage is not None:
+            state.execution.accumulate_usage(response.usage)
+
+        self.execution_policy.validate_token_budget(state.execution)
+
+        summary = response.output_text
+        if response.status != "completed" or not summary.strip() or response.tool_calls:
+
+            self.logger.warning("Context compression failed. Preserving original context.")
+            return
+
+        previous_context_tokens = (
+            self.token_estimator.count_tokens(state.research.summary)
+            + self.token_estimator.estimate_input_items_tokens(state.research.unsummarized_items)
+        )
+
+        new_summary_tokens = self.token_estimator.count_tokens(summary)
+
+        if new_summary_tokens >= previous_context_tokens:
+
+            self.logger.warning("Context compression did not reduce context size.")
+            return
+
+        state.research.update_summary(summary)
+
+        self.logger.info(
+            "Context compressed | previous_tokens=%d | "
+            "summary_tokens=%d | reduced_context_tokens=%d",
+            previous_context_tokens,
+            new_summary_tokens,
+            previous_context_tokens - new_summary_tokens,
+        )
