@@ -10,7 +10,8 @@ from app.models.metrics.ToolExecutionMetric import ToolExecutionMetrics
 """
 Keep the execution state for an agent run.
 
-- iteration: Model invocation count. Starts at zero and the first call is numbered one.
+- iteration: Number of research and synthesis calls. Starts at zero.
+- context_compressions: Number of summary invocations attempted during the run.
 - usage: Running token totals, or None until a response reports usage.
 - tool_calls_count: Number of tool calls executed in this run.
 - tool_call_history: Execution count for each tool fingerprint in this run.
@@ -25,7 +26,7 @@ class ExecutionState(BaseModel):
     usage: TokenUsage | None = None
     tool_calls_count: int = 0
     context_compressions: int = 0
-    
+
     status: AgentStatus = AgentStatus.EXECUTION
     termination_reason: AgentTerminationReason | None = None
 

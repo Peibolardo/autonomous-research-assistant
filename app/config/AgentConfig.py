@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 """
 Configure the execution limits for each agent run.
 
-- max_iterations: Maximum number of model calls for the run.
+- max_iterations: Maximum number of research and synthesis calls for the run.
 - max_tool_calls: Maximum number of tool calls the run can execute.
 - max_identical_tool_calls: Maximum executions of the same tool with equivalent arguments.
 - max_concurrent_tool_calls: Maximum number of tool executions that may overlap.
@@ -13,6 +13,10 @@ Configure the execution limits for each agent run.
 - synthesis_token_budget: Token reserve used to decide when to switch to final synthesis.
 - min_output_tokens: Minimum output allocation required before invoking the model.
 - input_safety_margin: Extra tokens reserved on top of each input estimate.
+- summary_max_output_tokens: Maximum output per research summary.
+- context_compression_threshold: Unsummarized token estimate that permits preventive compression.
+- recent_iterations_to_preserve: Number of recent iteration batches protected from compression.
+- max_context_compressions: Maximum compression attempts per run, including recovery.
 """
 class AgentConfig(BaseSettings):
 
@@ -30,7 +34,7 @@ class AgentConfig(BaseSettings):
 
     summary_max_output_tokens: int = 2000
     context_compression_threshold: int = 15000
-    recent_iterations_to_preserve: int = 1
+    recent_iterations_to_preserve: int = Field(default=1, ge=0)
     max_context_compressions: int = 3
 
     timeout_seconds: float = Field(default=120,validation_alias="AGENT_TIMEOUT", gt=0)

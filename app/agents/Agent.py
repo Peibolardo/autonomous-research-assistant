@@ -115,7 +115,7 @@ class Agent:
     """
     async def run(self, message: str) -> AgentResponse:
 
-        # Initialize fresh execution state and seed the active research context.
+        # Create fresh state and retain the original request for each model invocation.
         state = AgentState(
             research=ResearchState(
                 request_message=message
@@ -396,7 +396,10 @@ class Agent:
                     iteration + 1 == execution_limit,
                     after_compression=True,
                 )
-                await self._trigger_summarization(state, next_context, tools)
+                remaining_budget = self.execution_policy.get_remaining_execution_budget(
+                    state.execution
+                )
+                await self._trigger_summarization(state, next_context, tools, remaining_budget)
 
 
         self.logger.warning("Agent reached its iteration limit of %d", execution_limit)
@@ -409,6 +412,7 @@ class Agent:
 
     """
     Use the reserved model call to synthesize the gathered information without tools.
+    Try one recovery compression if the current context leaves too little room for output.
     Record why execution ended and return a partial result if synthesis completes.
     """
     async def _synthesize(
@@ -441,9 +445,51 @@ class Agent:
         available_output_tokens = self._calculate_invocation_budget(context, [], remaining_budget)
 
         if available_output_tokens < self.agent_config.min_output_tokens:
-            raise AgentTokenLimitError(
-                "Insufficient remaining token budget for synthesis."
-            )
+
+            # Recovery uses the synthesis budget and can run below the preventive threshold.
+            if (
+                state.research.unsummarized_items
+                and state.execution.context_compressions
+                < self.agent_config.max_context_compressions
+            ):
+
+                next_context = state.research.build_context(after_compression=True)
+
+                next_context.append({
+                    "role": "developer",
+                    "content": (
+                        self.SYNTHESIS_PROMPT
+                        + f"\nTermination reason: {reason.value}"
+                    ),
+                })
+
+                await self._trigger_summarization(state, next_context, [], remaining_budget)
+
+                # Rebuild the actual context after compression.
+                context = state.research.build_context()
+
+                context.append({
+                    "role": "developer",
+                    "content": (
+                        self.SYNTHESIS_PROMPT
+                        + f"\nTermination reason: {reason.value}"
+                    ),
+                })
+
+                # Recalculate the budget after summarization consumption.
+                remaining_budget = self.execution_policy.get_remaining_synthesis_budget(
+                    state.execution
+                )
+
+                available_output_tokens = self._calculate_invocation_budget(
+                    context, [], remaining_budget,
+                )
+
+            if available_output_tokens < self.agent_config.min_output_tokens:
+
+                raise AgentTokenLimitError(
+                    "Insufficient remaining token budget for synthesis."
+                )
 
         # Count synthesis only after it passes the budget check.
         state.execution.status = AgentStatus.SYNTHESIS
@@ -564,7 +610,7 @@ class Agent:
             )
 
     """
-    Reserve capacity for the next research turn before requesting a summary.
+    Reserve capacity for the next research or synthesis invocation before requesting a summary.
     Replace older items only when a completed summary reduces the active context.
     """
     async def _trigger_summarization(
@@ -572,9 +618,8 @@ class Agent:
         state: AgentState,
         next_context: ResponseInputParam,
         tools: list[FunctionToolParam],
+        remaining_budget: int,
     ) -> None:
-
-        remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
 
         # The placeholder includes the summary prefix. Reserve space for its generated text.
         next_input_tokens = (
@@ -594,7 +639,7 @@ class Agent:
 
         if next_available_output_tokens < min_output_tokens:
             self.logger.warning(
-                "Insufficient capacity for research after compression | available_output=%d",
+                "Insufficient capacity for follow-up after compression | available_output=%d",
                 next_available_output_tokens,
             )
             return
@@ -606,7 +651,7 @@ class Agent:
         compression_budget = remaining_budget - next_invocation_cost
 
         context_to_summarize = self.summary_service.build_context(state.research)
-        
+
         available_output_tokens = self._calculate_invocation_budget(
             context_to_summarize, [], compression_budget, self.summary_service.SUMMARY_PROMPT,
         )
@@ -620,7 +665,7 @@ class Agent:
         if available_output_tokens < min_output_tokens:
 
             self.logger.warning(
-                "Insufficient compression budget after reserving research | available_output=%d",
+                "Insufficient compression budget after reserving follow-up | available_output=%d",
                 available_output_tokens,
             )
             return
@@ -659,14 +704,15 @@ class Agent:
             self.logger.warning("Context compression failed. Preserving original context.")
             return
 
-        previous_context_tokens = (
-            self.token_estimator.count_tokens(state.research.summary)
-            + self.token_estimator.estimate_input_items_tokens(state.research.unsummarized_items)
+        # Include the summary message and its prefix when comparing active context sizes.
+        previous_context_tokens = self.token_estimator.estimate_input_items_tokens(
+            state.research.build_context()
+        )
+        compressed_context_tokens = self.token_estimator.estimate_input_items_tokens(
+            state.research.build_context(after_compression=True, replacement_summary=summary)
         )
 
-        new_summary_tokens = self.token_estimator.count_tokens(summary)
-
-        if new_summary_tokens >= previous_context_tokens:
+        if compressed_context_tokens >= previous_context_tokens:
 
             self.logger.warning("Context compression did not reduce context size.")
             return
@@ -675,8 +721,8 @@ class Agent:
 
         self.logger.info(
             "Context compressed | previous_tokens=%d | "
-            "summary_tokens=%d | reduced_context_tokens=%d",
+            "compressed_tokens=%d | reduced_context_tokens=%d",
             previous_context_tokens,
-            new_summary_tokens,
-            previous_context_tokens - new_summary_tokens,
+            compressed_context_tokens,
+            previous_context_tokens - compressed_context_tokens,
         )

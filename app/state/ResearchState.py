@@ -50,9 +50,14 @@ class ResearchState(BaseModel):
 
     """
     Assemble the original request, summary, and remaining research in order.
-    For a compression estimate, use an empty summary and keep only recent iterations.
+    For compression, keep recent iterations and use the proposed summary or an empty placeholder.
     """
-    def build_context(self, after_compression: bool = False) -> ResponseInputParam:
+    def build_context(
+        self,
+        after_compression: bool = False,
+        *,
+        replacement_summary: str = "",
+    ) -> ResponseInputParam:
 
         context: ResponseInputParam = [
             {
@@ -61,9 +66,8 @@ class ResearchState(BaseModel):
             }
         ]
 
-        if self.summary or after_compression:
-
-            summary = "" if after_compression else self.summary
+        summary = replacement_summary if after_compression else self.summary
+        if summary or after_compression:
 
             context.append({
                 "role": "assistant",

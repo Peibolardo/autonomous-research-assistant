@@ -110,3 +110,13 @@ def test_output_allocation_respects_budget_context_and_model_limit(
 def test_budget_settings_reject_invalid_values(setting: str) -> None:
     with pytest.raises(ValidationError, match=setting):
         AgentConfig.model_validate({setting: -1})
+
+
+
+def test_preventive_compression_includes_the_exact_threshold_and_stops_at_attempt_limit() -> None:
+    config = AgentConfig(context_compression_threshold=100, max_context_compressions=2)
+    policy = AgentExecutionPolicy(config)
+
+    assert not policy.should_summary_context(ExecutionState(), 99)
+    assert policy.should_summary_context(ExecutionState(context_compressions=1), 100)
+    assert not policy.should_summary_context(ExecutionState(context_compressions=2), 100)
