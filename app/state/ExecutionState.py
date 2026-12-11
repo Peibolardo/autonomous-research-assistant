@@ -24,6 +24,8 @@ class ExecutionState(BaseModel):
     iteration: int = 0
     usage: TokenUsage | None = None
     tool_calls_count: int = 0
+    context_compressions: int = 0
+    
     status: AgentStatus = AgentStatus.EXECUTION
     termination_reason: AgentTerminationReason | None = None
 

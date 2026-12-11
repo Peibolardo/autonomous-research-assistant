@@ -110,10 +110,6 @@ class Agent:
                 request_message=message
             )
         )
-        state.research.input_items.append({
-            "role": "user",
-            "content": state.research.request_message,
-        })
 
         timeout = asyncio.timeout(self.agent_config.timeout_seconds)
         start_time = perf_counter()
@@ -205,11 +201,11 @@ class Agent:
             self.execution_policy.validate_remaining_token_budget(state.execution)
 
             # Keep per-turn instructions out of the replayed conversation history.
-            input_items = state.research.input_items.copy()
+            context = state.research.build_context()
 
             # Warn the model about repetitions from the previous batch.
             if repetition_detected:
-                input_items.append({
+                context.append({
                     "role": "developer",
                     "content": self.REPETITION_WARNING_PROMPT,
                 })
@@ -218,16 +214,15 @@ class Agent:
 
             # Add the pre-synthesis instruction on the last tool-enabled turn.
             if iteration == execution_limit:
-                input_items.append({
+                context.append({
                     "role": "developer",
                     "content": self.PRE_SYNTHESIS_PROMPT,
                 })
 
-            # Estimate the output budget after reserving tokens for synthesis.
             remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
-            available_output_tokens = self._calculate_invocation_budget(
-                input_items, tools, remaining_budget,
-            )
+
+            # Estimate the output budget after reserving tokens for synthesis.
+            available_output_tokens = self._calculate_invocation_budget(context, tools, remaining_budget,)
 
             # Use synthesis when the tool-enabled invocation cannot meet the output minimum.
             if available_output_tokens < self.agent_config.min_output_tokens:
@@ -247,9 +242,10 @@ class Agent:
 
             self.logger.info("Starting Iteration number %d", state.execution.iteration)
 
+            # Build the request
             request = LLMRequest(
                 config=self.model_config,
-                input=input_items,
+                input=context,
                 tools=tools,
                 max_output_tokens=available_output_tokens,
             )
@@ -257,10 +253,8 @@ class Agent:
             # Call the AI Client with the request
             response = await self.llm_client.generate(request)
 
-            state.execution.execution_times.llm_execution_time += (
-                response.execution_time
-            )
-
+            state.execution.execution_times.llm_execution_time += response.execution_time
+            
             # Add reported usage to the run totals.
             if response.usage is not None:
                 state.execution.accumulate_usage(response.usage)
@@ -269,21 +263,15 @@ class Agent:
 
             # Synthesize from the existing context if the model hits its output token limit.
             if response.status != "completed":
-                if (
-                    response.status == "incomplete"
-                    and response.incomplete_reason == "max_output_tokens"
-                ):
+                if (response.status == "incomplete" and response.incomplete_reason == "max_output_tokens"):
                     self.logger.warning(
                         "LLM response reached its output token limit | iteration=%d",
                         state.execution.iteration,
                     )
+
                     return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT)
 
-                self.logger.error(
-                    "LLM response incomplete or failed | status=%s | reason=%s",
-                    response.status,
-                    response.incomplete_reason,
-                )
+                self.logger.error("LLM response incomplete or failed | status=%s | reason=%s",response.status, response.incomplete_reason)
                 raise AgentExecutionError(f"LLM response status: {response.status}")
 
             # Check natural completion inside the iterations
@@ -313,12 +301,14 @@ class Agent:
                     AgentTerminationReason.TOOL_CALL_LIMIT,
                 )
 
-            # Replay the output items before appending their matching tool results.
-            output_items = [
-                item.model_dump(mode="json", exclude_unset=True)
-                for item in response.output_items
-            ]
-            state.research.input_items.extend(cast(ResponseInputParam, output_items))
+            # Replay the output items before appending their matching tool results. Add output items to the iteration
+            iteration_items = cast(
+                ResponseInputParam,
+                [
+                    item.model_dump(mode="json", exclude_unset=True)
+                    for item in response.output_items
+                ],
+            )
 
             batch_start = perf_counter() if batch.allowed_calls else None
 
@@ -368,11 +358,22 @@ class Agent:
 
                 state.execution.register_tool_execution(metric)
 
-                state.research.input_items.append(
-                    ToolMappers.map_tool_result(result)
-                )
+                # Append every tool result for the actual iteration items 
+                iteration_items.append(ToolMappers.map_tool_result(result))
 
             repetition_detected = batch.repetition_detected
+
+            state.research.register_iteration(iteration_items, self.agent_config.recent_iterations_to_preserve)
+
+            unsummarized_tokens = (
+                self.token_estimator.estimate_input_items_tokens(state.research.unsummarized_items + state.research.iteration_items)
+            )
+
+            # Trigger summary
+            if self.execution_policy.should_summary_context(state.execution, unsummarized_tokens):
+                ...
+                
+
 
         self.logger.warning("Agent reached its iteration limit of %d", execution_limit)
 
@@ -399,9 +400,9 @@ class Agent:
             raise AgentIterationLimitError("No remaining iteration for synthesis.")
 
         # Prepare the synthesis context.
-        input_items = state.research.input_items.copy()
+        context = state.research.build_context()
 
-        input_items.append({
+        context.append({
             "role": "developer",
             "content": (
                 self.SYNTHESIS_PROMPT
@@ -413,7 +414,7 @@ class Agent:
         remaining_budget = self.execution_policy.get_remaining_synthesis_budget(state.execution)
 
         available_output_tokens = self._calculate_invocation_budget(
-            input_items, [], remaining_budget,
+            context, [], remaining_budget,
         )
 
         if available_output_tokens < self.agent_config.min_output_tokens:
@@ -432,7 +433,7 @@ class Agent:
 
         request = LLMRequest(
             config=self.model_config,
-            input=input_items,
+            input=context,
             tools=[],
             max_output_tokens=available_output_tokens,
         )
