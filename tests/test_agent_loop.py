@@ -12,6 +12,8 @@ from openai.types.responses.response import IncompleteDetails
 
 from app.agents.Agent import Agent
 from app.client.LLMClient import LLMClient
+from app.dto.llms.LLMResponse import LLMResponse
+from app.dto.metrics.TokenUsage import TokenUsage
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.enums.AgentTerminationReason import AgentTerminationReason
@@ -19,8 +21,6 @@ from app.exceptions.custom_exceptions.AgentExceptions import AgentTokenLimitErro
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
-from app.models.llms.LLMResponse import LLMResponse
-from app.models.metrics.TokenUsage import TokenUsage
 from app.state.AgentState import AgentState
 from app.state.ExecutionState import ExecutionState
 from app.state.ResearchState import ResearchState

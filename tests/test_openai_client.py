@@ -11,14 +11,14 @@ from openai.types.responses.response import IncompleteDetails
 
 from app.client.OpenAIClient import OpenAIClient
 from app.config.ModelConfig import ModelConfig
+from app.dto.llms.LLMRequest import LLMRequest
+from app.dto.metrics.TokenUsage import TokenUsage
 from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMConnectionError,
     LLMError,
     LLMProviderError,
     LLMRateLimitError,
 )
-from app.models.llms.LLMRequest import LLMRequest
-from app.models.metrics.TokenUsage import TokenUsage
 
 
 @pytest.fixture

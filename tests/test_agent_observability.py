@@ -7,11 +7,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai.types.responses import Response, ResponseFunctionToolCall
 
+from app.dto.metrics.TimeDistribution import TimeDistribution
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.enums.ToolExecutionStatus import ToolExecutionStatus
 from app.mappers.ToolMappers import ToolMappers
-from app.models.metrics.TimeDistribution import TimeDistribution
 from app.state.AgentState import AgentState
 from app.state.ExecutionState import ExecutionState
 from app.state.ResearchState import ResearchState

@@ -1,11 +1,11 @@
 from pydantic import BaseModel, Field
 
+from app.dto.metrics.TimeDistribution import TimeDistribution
+from app.dto.metrics.TokenUsage import TokenUsage
+from app.dto.metrics.ToolExecutionCount import ToolExecutionCount
+from app.dto.metrics.ToolExecutionMetric import ToolExecutionMetrics
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
-from app.models.metrics.TimeDistribution import TimeDistribution
-from app.models.metrics.TokenUsage import TokenUsage
-from app.models.metrics.ToolExecutionCount import ToolExecutionCount
-from app.models.metrics.ToolExecutionMetric import ToolExecutionMetrics
 
 """
 Keep the execution state for an agent run.

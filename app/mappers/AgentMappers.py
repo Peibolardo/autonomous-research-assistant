@@ -1,5 +1,5 @@
 from app.dto.agents.AgentResponse import AgentResponse
-from app.models.llms.LLMResponse import LLMResponse
+from app.dto.llms.LLMResponse import LLMResponse
 from app.state.ExecutionState import ExecutionState
 
 """

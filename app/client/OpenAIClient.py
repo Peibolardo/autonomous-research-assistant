@@ -3,15 +3,15 @@ from time import perf_counter
 
 from openai import APIConnectionError, APIError, AsyncOpenAI, RateLimitError
 
+from app.dto.llms.LLMRequest import LLMRequest
+from app.dto.llms.LLMResponse import LLMResponse
+from app.dto.metrics.TokenUsage import TokenUsage
 from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMConnectionError,
     LLMProviderError,
     LLMRateLimitError,
 )
 from app.mappers.ToolMappers import ToolMappers
-from app.models.llms.LLMRequest import LLMRequest
-from app.models.llms.LLMResponse import LLMResponse
-from app.models.metrics.TokenUsage import TokenUsage
 
 
 class OpenAIClient:

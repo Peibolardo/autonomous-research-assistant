@@ -6,8 +6,8 @@ from openai.types.responses import FunctionToolParam, ResponseInputParam
 from pydantic import ValidationError
 
 from app.config.AgentConfig import AgentConfig
+from app.dto.metrics.TokenUsage import TokenUsage
 from app.infraestructure.TokenEstimator import TokenEstimator
-from app.models.metrics.TokenUsage import TokenUsage
 from app.policies.AgentExecutionPolicy import AgentExecutionPolicy
 from app.state.ExecutionState import ExecutionState
 

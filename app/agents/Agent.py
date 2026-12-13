@@ -12,6 +12,9 @@ from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 from app.dto.agents.AgentResponse import AgentResponse
+from app.dto.llms.LLMRequest import LLMRequest
+from app.dto.llms.LLMResponse import LLMResponse
+from app.dto.tools.ToolBatch import ToolBatch
 from app.dto.tools.ToolCall import ToolCall
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
@@ -31,9 +34,6 @@ from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.AgentMappers import AgentMappers
 from app.mappers.ToolMappers import ToolMappers
-from app.models.llms.LLMRequest import LLMRequest
-from app.models.llms.LLMResponse import LLMResponse
-from app.models.ToolBatch import ToolBatch
 from app.policies.AgentExecutionPolicy import AgentExecutionPolicy
 from app.state.AgentState import AgentState
 from app.state.ExecutionState import ExecutionState

@@ -7,8 +7,8 @@ from openai.types.responses import ResponseInputParam
 from app.client.LLMClient import LLMClient
 from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
-from app.models.llms.LLMRequest import LLMRequest
-from app.models.llms.LLMResponse import LLMResponse
+from app.dto.llms.LLMRequest import LLMRequest
+from app.dto.llms.LLMResponse import LLMResponse
 from app.state.ResearchState import ResearchState
 
 

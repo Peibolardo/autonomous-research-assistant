@@ -1,8 +1,8 @@
 from openai.types.responses import ResponseOutputItem
 from pydantic import BaseModel, Field
 
+from app.dto.metrics.TokenUsage import TokenUsage
 from app.dto.tools.ToolCall import ToolCall
-from app.models.metrics.TokenUsage import TokenUsage
 
 """
 LLMResponse is a Pydantic model that represents the response from the LLM (Language Model). It
