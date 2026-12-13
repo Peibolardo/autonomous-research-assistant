@@ -12,7 +12,12 @@ if TYPE_CHECKING:
     from app.models.AgentExecution import AgentExecution
 
 
+"""
+Record a file produced by an agent execution.
+Store its filename, storage path, and artifact type so the file can be located later.
+"""
 class Artifact(Base):
+    
     __tablename__ = "artifacts"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)

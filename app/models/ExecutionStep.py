@@ -20,6 +20,11 @@ if TYPE_CHECKING:
     from app.models.AgentExecution import AgentExecution
 
 
+"""
+Record one operation within an agent execution.
+Use iteration to identify the agent turn and sequence to order steps across the execution.
+Store the operation status, optional input, output and token usage, and elapsed time.
+"""
 class ExecutionStep(Base):
     __tablename__ = "execution_steps"
 

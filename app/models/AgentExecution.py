@@ -14,6 +14,11 @@ if TYPE_CHECKING:
     from app.models.Session import Session
 
 
+"""
+Store one agent run and associate it with its research session.
+Persist the original request, final response, research summary, and termination details.
+Keep run-level usage, timing, and tool counts alongside the ordered steps and artifacts.
+"""
 class AgentExecution(Base):
     __tablename__ = "agent_executions"
 

@@ -12,7 +12,12 @@ if TYPE_CHECKING:
     from app.models.AgentExecution import AgentExecution
 
 
+"""
+Group agent executions under a single research session.
+Store the session title, optional summary, and creation and update timestamps.
+"""
 class Session(Base):
+    
     __tablename__ = "sessions"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)

@@ -33,7 +33,9 @@ Verify the database connection before opening the SDK clients. Use OpenAIClient
 for LLM requests and share AsyncTavilyClient between web search and web fetch.
 
 Publish the database, LLM client, configurations, registry, and executor through
-app.state. Release the database pool and SDK clients when the lifespan exits.
+app.state.
+
+Release the database pool and SDK clients when the lifespan exits.
 """
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -83,6 +85,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
             yield
+
     finally:
 
         await database.close()
