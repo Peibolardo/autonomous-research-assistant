@@ -9,9 +9,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database.Base import Base
 
 if TYPE_CHECKING:
-    from app.models.Session import Session
-    from app.models.ExecutionStep import ExecutionStep
     from app.models.Artifact import Artifact
+    from app.models.ExecutionStep import ExecutionStep
+    from app.models.Session import Session
 
 
 class AgentExecution(Base):

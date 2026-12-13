@@ -5,11 +5,10 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+import app.models  # noqa: F401
+from alembic import context
 from app.core.config import Settings
 from app.database.Base import Base
-import app.models  # noqa: F401
-
-from alembic import context
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -25,6 +24,11 @@ if config.config_file_name is not None:
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
 target_metadata = Base.metadata
+
+configured_database_url = Settings().database_url
+if not configured_database_url:
+    raise RuntimeError("DATABASE_URL must be configured before running Alembic.")
+database_url: str = configured_database_url
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
@@ -44,7 +48,7 @@ def run_migrations_offline() -> None:
     script output.
 
     """
-    url = Settings().database_url
+    url = database_url
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -70,7 +74,7 @@ async def run_async_migrations() -> None:
     """
 
     connectable = create_async_engine(
-        Settings().database_url,
+        database_url,
         poolclass=pool.NullPool,
     )
 

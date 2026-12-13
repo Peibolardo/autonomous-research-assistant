@@ -1,6 +1,4 @@
 
-from app.database.Base import Base
-
 from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -8,12 +6,13 @@ from uuid import UUID, uuid4
 from sqlalchemy import DateTime, ForeignKey, String, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.database.Base import Base
 
 if TYPE_CHECKING:
     from app.models.AgentExecution import AgentExecution
 
 
-class ResearchArtifact(Base):
+class Artifact(Base):
     __tablename__ = "artifacts"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
