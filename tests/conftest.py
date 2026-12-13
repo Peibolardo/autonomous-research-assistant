@@ -10,6 +10,7 @@ from openai.types.responses import Response
 from tavily import AsyncTavilyClient
 
 from app.core import lifespan
+from app.database.Database import Database
 from app.main import app
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
     DocumentGeneratorTool,
@@ -66,6 +67,11 @@ def agent_client(
     monkeypatch.setenv("REASONING_EFFORT", "low")
     monkeypatch.setenv("MAX_AGENT_ITERATIONS", "3")
     monkeypatch.setenv("MIN_OUTPUT_TOKENS", "16")
+    database_url = "postgresql+asyncpg://test:test@localhost/test"
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    database = MagicMock(spec=Database)
+    database_factory = MagicMock(return_value=database)
+    monkeypatch.setattr(lifespan, "Database", database_factory)
 
     sdk_context = MagicMock()
     sdk_context.__aenter__.return_value = sdk_client
@@ -76,12 +82,16 @@ def agent_client(
     monkeypatch.setattr(DocumentGeneratorTool, "STORAGE_DIR", tmp_path / "storage")
 
     with TestClient(app) as client:
+        database_factory.assert_called_once_with(database_url)
+        database.check_connection.assert_awaited_once()
+        assert app.state.database is database
         sdk_factory.assert_called_once_with(api_key="unused-test-key", timeout=12.0, max_retries=0)
         sdk_context.__aenter__.assert_awaited_once()
         tavily_factory.assert_called_once_with(api_key="unused-tavily-test-key")
         tavily_client.__aenter__.assert_awaited_once()
         yield client
 
+    database.close.assert_awaited_once()
     sdk_context.__aexit__.assert_awaited_once()
     tavily_client.__aexit__.assert_awaited_once_with(None, None, None)
 

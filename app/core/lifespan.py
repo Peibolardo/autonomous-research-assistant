@@ -12,6 +12,8 @@ from app.config.ModelConfig import ModelConfig
 from app.config.OpenAISettings import OpenAISettings
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 from app.config.TavilySettings import TavilySettings
+from app.core.config import Settings
+from app.database.Database import Database
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
     DocumentGeneratorTool,
@@ -25,14 +27,13 @@ logger = logging.getLogger(__name__)
 
 
 """
-Initialize both shared SDK clients when FastAPI starts.
+Initialize the PostgreSQL connection pool and both shared SDK clients at startup.
 
-AsyncOpenAI is wrapped by OpenAIClient for LLM requests.
-AsyncTavilyClient is shared by WebSearchTool for search and WebFetchTool
-for page extraction.
+Verify the database connection before opening the SDK clients. Use OpenAIClient
+for LLM requests and share AsyncTavilyClient between web search and web fetch.
 
-Publish the LLM client, model and agent configurations, tool registry, and
-executor through app.state. Close both SDK clients when the lifespan exits.
+Publish the database, LLM client, configurations, registry, and executor through
+app.state. Release the database pool and SDK clients when the lifespan exits.
 """
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -43,34 +44,49 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     tavily_settings = TavilySettings()  # type: ignore[call-arg]
     model_config = ModelConfig()
     agent_config = AgentConfig()
+    settings = Settings()
 
     capabilities_registry = ModelCapabilitiesRegistry()
     capabilities_registry.validate_model_config(model_config)
+    if not settings.database_url:
+        raise RuntimeError("DATABASE_URL must be configured before starting the application.")
 
-    async with (
-        AsyncOpenAI(
-            api_key=openai_settings.openai_api_key.get_secret_value(),
-            timeout=openai_settings.openai_timeout,
-            max_retries=openai_settings.openai_max_retries,
-        ) as client,
-        AsyncTavilyClient(
-            api_key=tavily_settings.tavily_api_key.get_secret_value(),
-        ) as tavily_client,
-    ):
-        tool_registry = ToolRegistry()
-        await register_tools(tool_registry, tavily_client)
+    database = Database(settings.database_url)
 
-        app.state.llm_client = OpenAIClient(client)
-        app.state.model_config = model_config
-        app.state.agent_config = agent_config
-        app.state.tool_registry = tool_registry
-        app.state.tool_executor = ToolExecutor(tool_registry)
+    try:
 
-        logger.info("OpenAI client initialized with model %s", model_config.model)
+        await database.check_connection()
+        logger.info("PostgreSQL connection established")
 
-        yield
+        async with (
+            AsyncOpenAI(
+                api_key=openai_settings.openai_api_key.get_secret_value(),
+                timeout=openai_settings.openai_timeout,
+                max_retries=openai_settings.openai_max_retries,
+            ) as client,
+            AsyncTavilyClient(
+                api_key=tavily_settings.tavily_api_key.get_secret_value(),
+            ) as tavily_client,
+        ):
+            tool_registry = ToolRegistry()
+            await register_tools(tool_registry, tavily_client)
 
-        logger.info("Shutting down application resources")
+            app.state.llm_client = OpenAIClient(client)
+            app.state.model_config = model_config
+            app.state.agent_config = agent_config
+            app.state.tool_registry = tool_registry
+            app.state.tool_executor = ToolExecutor(tool_registry)
+            app.state.database = database
+
+            logger.info("OpenAI client initialized with model %s", model_config.model)
+            logger.info("Connection established with %s", model_config.model)
+
+
+            yield
+    finally:
+
+        await database.close()
+        logger.info("Application resources released")
 
 
 """
