@@ -19,4 +19,6 @@ async def generate(
     request: AgentRequest,
     agent: Annotated[Agent, Depends(get_agent)],
 ) -> AgentResponse:
+
+
     return await agent.run(request.message)
