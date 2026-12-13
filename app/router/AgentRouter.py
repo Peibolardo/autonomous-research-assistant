@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 
 from app.agents.Agent import Agent
-from app.api.dependencies import get_agent
+from app.core.dependencies import get_agent
 from app.dto.agents.AgentRequest import AgentRequest
 from app.dto.agents.AgentResponse import AgentResponse
 
