@@ -3,7 +3,6 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api.AgentRouter import router as agent_router
 from app.core.config import settings
 from app.core.lifespan import lifespan
 from app.core.logging import configure_logging
@@ -11,6 +10,7 @@ from app.exceptions.custom_exceptions.AgentExceptions import AgentError
 from app.exceptions.custom_exceptions.LLMExceptions import LLMError
 from app.exceptions.custom_exceptions.PersistenceExceptions import PersistenceError
 from app.exceptions.ExceptionHandler import ExceptionHandler
+from app.router.AgentRouter import router as agent_router
 
 configure_logging()
 
