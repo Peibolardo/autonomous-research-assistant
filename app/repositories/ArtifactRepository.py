@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,4 +26,16 @@ class ArtifactRepository(BaseRepository[Artifact]):
 
         result = await self.db.scalars(stmt)
 
+        return list(result.all())
+
+    """
+    Return an execution's artifact metadata, newest first.
+    """
+    async def find_by_execution_id(self, execution_id: UUID) -> list[Artifact]:
+        stmt = (
+            select(Artifact)
+            .where(Artifact.execution_id == execution_id)
+            .order_by(Artifact.created_at.desc(), Artifact.id)
+        )
+        result = await self.db.scalars(stmt)
         return list(result.all())

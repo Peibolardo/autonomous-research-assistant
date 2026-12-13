@@ -6,6 +6,9 @@ from app.agents.Agent import Agent
 from app.client.LLMClient import LLMClient
 from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
+from app.database.Database import Database
+from app.services.AgentExecutionService import AgentExecutionService
+from app.services.SessionService import SessionService
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
 
@@ -63,3 +66,27 @@ def get_agent(
         tool_registry=tool_registry,
         tool_executor=tool_executor,
     )
+
+
+
+"""
+Retrieve the database initialized by the application lifespan.
+"""
+def get_database(request: Request) -> Database:
+    return cast(Database, request.app.state.database)
+
+
+"""
+Provide session operations backed by the shared async session factory.
+"""
+def get_session_service(database: Annotated[Database, Depends(get_database)]) -> SessionService:
+    return SessionService(database.session_factory)
+
+
+"""
+Provide execution persistence backed by the shared async session factory.
+"""
+def get_agent_execution_service(
+    database: Annotated[Database, Depends(get_database)],
+) -> AgentExecutionService:
+    return AgentExecutionService(database.session_factory)
