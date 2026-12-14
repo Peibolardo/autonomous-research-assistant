@@ -18,6 +18,7 @@ from app.dto.events.ExecutionEvent import (
     ToolErrorEvent,
     ToolStartedEvent,
 )
+from app.dto.events.OperationContext import OperationContext
 from app.dto.llms.LLMResponse import LLMResponse
 from app.dto.persistence.ArtifactDTO import ArtifactDTO
 from app.dto.tools.ToolCall import ToolCall
@@ -91,16 +92,16 @@ class PublisherService:
     Publish the operation ID and sequence for the model call about to start.
     """
     async def publish_llm_started(
-        self, state: ExecutionState, step_id: UUID, sequence: int, step_type: ModelStepType = ExecutionStepType.LLM_INVOCATION,
+        self, operation_context: OperationContext, step_type: ModelStepType = ExecutionStepType.LLM_INVOCATION,
 
     ) -> None:
 
         await self.publish(
             LLMStartedEvent(
-                execution_id=state.execution_id,
-                iteration=state.iteration,
-                step_id=step_id,
-                sequence=sequence,
+                execution_id=operation_context.execution_id,
+                iteration=operation_context.iteration,
+                step_id=operation_context.step_id,
+                sequence=operation_context.sequence,
                 step_type=step_type,
             )
         )
@@ -110,9 +111,7 @@ class PublisherService:
     """
     async def publish_llm_completed(
         self,
-        state: ExecutionState,
-        step_id: UUID,
-        sequence: int,
+        operation_context: OperationContext,
         started_at: datetime,
         response: LLMResponse,
         step_type: ModelStepType = ExecutionStepType.LLM_INVOCATION,
@@ -121,11 +120,11 @@ class PublisherService:
         if response.status == "completed":
             await self.publish(
                 LLMCompletedEvent(
-                    execution_id=state.execution_id,
-                    iteration=state.iteration,
-                    step_id=step_id,
+                    execution_id=operation_context.execution_id,
+                    iteration=operation_context.iteration,
+                    step_id=operation_context.step_id,
                     step_type=step_type,
-                    sequence=sequence,
+                    sequence=operation_context.sequence,
                     started_at=started_at,
                     execution_time=response.execution_time,
                     token_usage=response.usage,
@@ -134,11 +133,11 @@ class PublisherService:
         else:
             await self.publish(
                 LLMErrorEvent(
-                    execution_id=state.execution_id,
-                    iteration=state.iteration,
-                    step_id=step_id,
+                    execution_id=operation_context.execution_id,
+                    iteration=operation_context.iteration,
+                    step_id=operation_context.step_id,
                     step_type=step_type,
-                    sequence=sequence,
+                    sequence=operation_context.sequence,
                     started_at=started_at,
                     execution_time=response.execution_time,
                     token_usage=response.usage,
@@ -150,18 +149,16 @@ class PublisherService:
 
     async def publish_tool_started(
             self,
-            state: ExecutionState,
-            step_id: UUID,
-            sequence: int,
+            context: OperationContext,
             tool_call: ToolCall,
         ) -> None:
     
             await self.publish(
                 ToolStartedEvent(
-                    execution_id=state.execution_id,
-                    iteration=state.iteration,
-                    step_id=step_id,
-                    sequence=sequence,
+                    execution_id=context.execution_id,
+                    iteration=context.iteration,
+                    step_id=context.step_id,
+                    sequence=context.sequence,
                     tool_call_id=tool_call.call_id,
                     tool_name=tool_call.name,
                 )
@@ -169,9 +166,7 @@ class PublisherService:
 
     async def publish_tool_completed(
         self,
-        state: ExecutionState,
-        step_id: UUID,
-        sequence: int,
+        context: OperationContext,
         started_at: datetime,
         tool_call: ToolCall,
         result: ToolResult,
@@ -179,10 +174,10 @@ class PublisherService:
 
         await self.publish(
             ToolCompletedEvent(
-                execution_id=state.execution_id,
-                iteration=state.iteration,
-                step_id=step_id,
-                sequence=sequence,
+                execution_id=context.execution_id,
+                iteration=context.iteration,
+                step_id=context.step_id,
+                sequence=context.sequence,
                 started_at=started_at,
                 execution_time=result.execution_time,
                 tool_name=tool_call.name,
@@ -192,9 +187,7 @@ class PublisherService:
 
     async def publish_tool_error(
         self,
-        state: ExecutionState,
-        step_id: UUID,
-        sequence: int,
+        context: OperationContext,
         started_at: datetime,
         tool_call: ToolCall,
         execution_time: float,
@@ -206,10 +199,10 @@ class PublisherService:
 
         await self.publish(
             ToolErrorEvent(
-                execution_id=state.execution_id,
-                iteration=state.iteration,
-                step_id=step_id,
-                sequence=sequence,
+                execution_id=context.execution_id,
+                iteration=context.iteration,
+                step_id=context.step_id,
+                sequence=context.sequence,
                 started_at=started_at,
                 execution_time=execution_time,
                 tool_name=tool_call.name,
@@ -220,9 +213,7 @@ class PublisherService:
 
     async def publish_context_compressed(
         self,
-        state: ExecutionState,
-        step_id: UUID,
-        sequence: int,
+        context: OperationContext,
         started_at: datetime,
         response: LLMResponse,
         reduced_context_tokens: int,
@@ -230,10 +221,10 @@ class PublisherService:
 
         await self.publish(
             ContextCompressedEvent(
-                execution_id=state.execution_id,
-                iteration=state.iteration,
-                step_id=step_id,
-                sequence=sequence,
+                execution_id=context.execution_id,
+                iteration=context.iteration,
+                step_id=context.step_id,
+                sequence=context.sequence,
                 started_at=started_at,
                 execution_time=response.execution_time,
                 token_usage=response.usage,

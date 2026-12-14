@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 from typing import cast
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from openai.types.responses import FunctionToolParam, ResponseInputParam
 
@@ -246,6 +246,7 @@ class Agent:
 
             state.execution.iteration = iteration
 
+            # Publish the checks for starting a iteration where passed and the iteration started
             await publisher.publish_iteration_started(state.execution)
 
             self.logger.info("Starting Iteration number %d", state.execution.iteration)
@@ -259,16 +260,15 @@ class Agent:
             )
 
             # Use the same operation ID and sequence for the model call's start and outcome.
-            step_id = uuid4()
-            sequence = state.execution.next_sequence()
-            started_at = datetime.now(UTC)
-
-            await publisher.publish_llm_started(state.execution, step_id, sequence)
+            operation_context = state.execution.create_operation_context()
 
             started_at = datetime.now(UTC)
+
+            await publisher.publish_llm_started(state.execution, operation_context)
+
             response = await self.llm_client.generate(request)
 
-            await publisher.publish_llm_completed(state.execution, step_id, sequence, started_at, response)
+            await publisher.publish_llm_completed(state.execution, operation_context, started_at, response)
 
             state.execution.execution_times.llm_execution_time += response.execution_time
 
@@ -307,10 +307,7 @@ class Agent:
 
             # Switch to synthesis when the run reaches the reserved token threshold.
             if self.execution_policy.has_reached_synthesis_threshold(state.execution):
-                return await self._synthesize(
-                    state,
-                    AgentTerminationReason.TOKEN_LIMIT,
-                )
+                return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT)
 
             # Creates the tool batch and separate between executed and rejected based on repetition
             batch = self._prepare_tool_batch(state.execution, response.tool_calls)
@@ -335,9 +332,16 @@ class Agent:
             batch_start = perf_counter() if batch.allowed_calls else None
 
             try:
+                # Create a operation context for every tool so we publish the event after
+                operation_contexts = {
+                    tool_call.call_id: state.execution.create_operation_context()
+                    for tool_call in batch.allowed_calls
+                }
+
                 executed_results = await self.tool_batch_executor.execute_batch(
-                    batch.allowed_calls, self.agent_config.max_concurrent_tool_calls
+                    batch.allowed_calls, self.agent_config.max_concurrent_tool_calls, operation_contexts,  publisher
                 )
+
             finally:
                 # Measure batch wall time only when at least one call was admitted.
                 if batch_start is not None:
@@ -623,11 +627,10 @@ class Agent:
 
         # The placeholder includes the summary prefix. Reserve space for its generated text.
         next_input_tokens = (
-            self.token_estimator.estimate_request_tokens(
-                self.model_config.system_prompt, next_context, tools,
-            )
+            self.token_estimator.estimate_request_tokens(self.model_config.system_prompt, next_context, tools)
             + self.agent_config.summary_max_output_tokens
         )
+
         min_output_tokens = self.agent_config.min_output_tokens
 
         next_available_output_tokens = self.execution_policy.calculate_available_output_tokens(
@@ -638,10 +641,8 @@ class Agent:
         )
 
         if next_available_output_tokens < min_output_tokens:
-            self.logger.warning(
-                "Insufficient capacity for follow-up after compression | available_output=%d",
-                next_available_output_tokens,
-            )
+
+            self.logger.warning("Insufficient capacity for follow-up after compression | available_output=%d", next_available_output_tokens)
             return
 
         next_invocation_cost = (
@@ -664,18 +665,13 @@ class Agent:
         # Skip compression when the invocation cannot meet the output minimum.
         if available_output_tokens < min_output_tokens:
 
-            self.logger.warning(
-                "Insufficient compression budget after reserving follow-up | available_output=%d",
-                available_output_tokens,
-            )
+            self.logger.warning("Insufficient compression budget after reserving follow-up | available_output=%d", available_output_tokens)
             return
 
         state.execution.context_compressions += 1
 
         try:
-            response = await self.summary_service.summarize(
-                context_to_summarize, available_output_tokens,
-            )
+            response = await self.summary_service.summarize(context_to_summarize, available_output_tokens)
 
         except (
             LLMConnectionError,

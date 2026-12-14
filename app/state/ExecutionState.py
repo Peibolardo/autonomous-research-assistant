@@ -2,6 +2,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 
+from app.dto.events.OperationContext import OperationContext
 from app.dto.metrics.TimeDistribution import TimeDistribution
 from app.dto.metrics.TokenUsage import TokenUsage
 from app.dto.metrics.ToolExecutionCount import ToolExecutionCount
@@ -106,3 +107,12 @@ class ExecutionState(BaseModel):
     def next_sequence(self) -> int:
         self.step_sequence += 1
         return self.step_sequence
+
+    def create_operation_context(self) -> OperationContext:
+
+        return OperationContext(
+            execution_id=self.execution_id,
+            iteration=self.iteration,
+            step_id=uuid4(),
+            sequence=self.next_sequence(),
+        )
