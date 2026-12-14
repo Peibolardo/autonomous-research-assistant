@@ -43,6 +43,8 @@ def test_agent_state_initializes_independent_execution_and_research_state() -> N
     assert second.execution.tool_call_history == {}
     assert second.research.model_dump() == {
         "request_message": "Second request",
+        "session_summary": None,
+        "artifact_context": None,
         "summary": "",
         "recent_iterations": [],
         "unsummarized_items": [],

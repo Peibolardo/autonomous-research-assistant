@@ -11,7 +11,9 @@ from app.services.AgentExecutionService import AgentExecutionService
 from app.services.AgentService import AgentService
 from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
-from app.tools.implementations.document_generator.DocumentGeneratorTool import DocumentGeneratorTool
+from app.tools.implementations.document_generator.DocumentGeneratorTool import (
+    DocumentGeneratorTool,
+)
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
 
@@ -97,21 +99,10 @@ def get_agent_execution_service(
 
 
 """
-Provide the agent service using the existing request-scoped dependencies.
+Retrieve the lifespan service that coordinates background memory updates across requests.
 """
-def get_agent_service(
-    session_service: Annotated[SessionService, Depends(get_session_service)],
-    execution_service: Annotated[AgentExecutionService, Depends(get_agent_execution_service)],
-    config: Annotated[ModelConfig, Depends(get_model_config)],
-    agent: Annotated[Agent, Depends(get_agent)],
-) -> AgentService:
-    return AgentService(
-        session_service=session_service,
-        execution_service=execution_service,
-        config=config,
-        agent=agent,
-    )
-
+def get_session_memory_service(request: Request) -> SessionService:
+    return cast(SessionService, request.app.state.session_memory_service)
 
 
 """
@@ -119,3 +110,24 @@ Provide artifact operations using the shared session factory and local document 
 """
 def get_artifact_service(database: Annotated[Database, Depends(get_database)]) -> ArtifactService:
     return ArtifactService(database.session_factory, DocumentGeneratorTool.STORAGE_DIR)
+
+
+"""
+Provide request-scoped agent orchestration with access to the shared session memory worker.
+"""
+def get_agent_service(
+    session_service: Annotated[SessionService, Depends(get_session_service)],
+    execution_service: Annotated[AgentExecutionService, Depends(get_agent_execution_service)],
+    config: Annotated[ModelConfig, Depends(get_model_config)],
+    agent: Annotated[Agent, Depends(get_agent)],
+    artifact_service: Annotated[ArtifactService, Depends(get_artifact_service)],
+    session_memory_service: Annotated[SessionService, Depends(get_session_memory_service)],
+) -> AgentService:
+    return AgentService(
+        session_service=session_service,
+        execution_service=execution_service,
+        config=config,
+        agent=agent,
+        artifact_service=artifact_service,
+        session_memory_service=session_memory_service,
+    )

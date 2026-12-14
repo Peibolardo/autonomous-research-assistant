@@ -18,6 +18,7 @@ from app.dto.events.ExecutionEvent import (
 )
 from app.dto.persistence.ArtifactDTO import ArtifactDTO
 from app.dto.persistence.ExecutionStepDTO import ExecutionStepDTO
+from app.dto.persistence.SessionDTO import SessionDTO
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
 from app.enums.ExecutionStatus import ExecutionStatus
@@ -30,10 +31,14 @@ from app.exceptions.custom_exceptions.AgentExceptions import (
     AgentToolCallLimitError,
 )
 from app.exceptions.custom_exceptions.LLMExceptions import LLMError
-from app.exceptions.custom_exceptions.PersistenceExceptions import ExecutionStateError
+from app.exceptions.custom_exceptions.PersistenceExceptions import (
+    ArtifactFileNotFoundError,
+    ExecutionStateError,
+)
 from app.infraestructure.PublisherService import PublisherService
 from app.mappers.PersistenceMappers import PersistenceMappers
 from app.services.AgentExecutionService import AgentExecutionService
+from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
 
 
@@ -42,14 +47,17 @@ class AgentService:
     logger = logging.getLogger(__name__)
 
     """
-    Keep the persistence services, model configuration, and agent.
+    Keep the persistence services, model configuration, agent, and session memory dependencies.
     """
     def __init__(
             self,
             session_service: SessionService,
             execution_service: AgentExecutionService,
             config: ModelConfig,
-            agent: Agent
+            agent: Agent,
+            *,
+            artifact_service: ArtifactService,
+            session_memory_service: SessionService,
         ) -> None:
 
             self.config = config
@@ -58,15 +66,20 @@ class AgentService:
             self.execution_service = execution_service
 
             self.agent = agent
+            self.artifact_service = artifact_service
+            self.session_memory_service = session_memory_service
 
 
     """
-    Stream events and commit the outcome before sending the terminal event.
+    Stream events, commit the outcome, and queue its memory update before sending Done.
     """
     async def execute_session(self, request: AgentRequest) -> AsyncGenerator[ExecutionEvent, None]:
 
-        # Resolve the session before creating an execution.
-        session_id = await self._resolve_session(request)
+        # Load the persisted session memory and recent artifacts before starting the execution.
+        session = await self._resolve_session(request)
+        session_id = session.id
+        session_summary = session.summary
+        artifact_context = await self.build_artifact_context(session_id)
 
         # Commit the execution before the agent starts.
         execution_id = await self.execution_service.start_execution(
@@ -75,12 +88,6 @@ class AgentService:
 
         steps: list[ExecutionStepDTO] = []
         artifacts: list[ArtifactDTO] = []
-
-        # Get the session summary through the session
-        session = self.session_service.get_session(session_id)
-        session_summary = session.summary
-
-        artifact_context = await self._build_artifact_context(session.id)
 
         # Each execution owns its event queue and closes it when the agent stops.
         publisher = PublisherService()
@@ -91,7 +98,11 @@ class AgentService:
         async def run_agent() -> AgentResponse:
             try:
                 return await self.agent.run(
-                    message=request.message, execution_id=execution_id, publisher=publisher, session_summary=session_summary, artifact_context=artifact_context
+                    message=request.message,
+                    execution_id=execution_id,
+                    publisher=publisher,
+                    session_summary=session_summary,
+                    artifact_context=artifact_context,
                 )
             finally:
                 await publisher.close()
@@ -130,6 +141,10 @@ class AgentService:
             )
 
             finalized = True
+
+            self.session_memory_service.schedule_summarization(
+                session_id, request.message, response, artifacts,
+            )
 
             terminal_event = DoneEvent(
                 execution_id=execution_id,
@@ -204,19 +219,21 @@ class AgentService:
     """
     Resolve the requested session or create one using the message as its title.
     """
-    async def _resolve_session(self, request: AgentRequest) -> UUID:
+    async def _resolve_session(self, request: AgentRequest) -> SessionDTO:
 
-        session = await self.session_service.resolve_session(
+        return await self.session_service.resolve_session(
             request.session_id, title=request.message[:255],
         )
 
-        return session.id
+    """
+    Read recent session documents that fit within the agent's artifact context budget.
+    """
+    async def build_artifact_context(self, session_id: UUID) -> str | None:
+        artifacts = await self.artifact_service.get_recent_artifacts_by_session_id(
+            session_id, self.agent.agent_config.max_recent_artifacts,
+        )
 
-    async def build_artifact_context(self, session_id: UUID) -> str:
-
-        artifacts = await self.artifact_service.get_recent_session_artifacts(session_id, self.agent_config.max_recent_artifacts)
-
-        remaining_tokens = self.agent_config.artifact_context_token_budget
+        remaining_tokens = self.agent.agent_config.artifact_context_token_budget
 
         context: list[str] = []
 
@@ -225,14 +242,20 @@ class AgentService:
             if remaining_tokens <= 0:
                 break
 
-            content = await self.artifact_service.read_artifact_content(artifact)
+            try:
+                content = await self.artifact_service.read_artifact_content(artifact)
+            except (ArtifactFileNotFoundError, OSError, UnicodeError):
+                self.logger.warning(
+                    "Skipping unreadable agent artifact | session_id=%s", session_id,
+                )
+                continue
 
             document_context = (
                 f"Document: {artifact.filename}\n"
                 f"{content}"
             )
 
-            token_count = self.token_estimator.estimate_text_tokens(
+            token_count = self.agent.token_estimator.count_tokens(
                 document_context
             )
 

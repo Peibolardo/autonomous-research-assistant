@@ -17,6 +17,9 @@ Configure the execution limits for each agent run.
 - context_compression_threshold: Unsummarized token estimate that permits preventive compression.
 - recent_iterations_to_preserve: Number of recent iteration batches protected from compression.
 - max_context_compressions: Maximum compression attempts per run, including recovery.
+- session_summary_max_output_tokens: Maximum output per background session memory update.
+- artifact_context_token_budget: Maximum estimated tokens from recent session artifacts.
+- max_recent_artifacts: Maximum recent artifacts considered when starting an execution.
 """
 class AgentConfig(BaseSettings):
 

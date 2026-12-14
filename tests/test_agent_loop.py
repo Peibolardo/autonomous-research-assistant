@@ -562,7 +562,9 @@ def test_agent_compression_keeps_recent_tool_context(
         assert next_input[1]["encrypted_content"] == "encrypted-context"
     else:
         assert replayed_calls == [recent.call_id]
-        assert next_input[1]["content"] == "Previous research summary:\nTest answer"
+        assert next_input[1]["content"] == (
+            "Previous research summary from the actual execution:\nTest answer"
+        )
         assert estimated_input == next_input
 
 
@@ -635,7 +637,10 @@ def test_compression_reserves_next_research_invocation(
         agent.model_config.system_prompt,
         [
             {"role": "user", "content": "Research question"},
-            {"role": "assistant", "content": "Previous research summary:\n"},
+            {
+                "role": "assistant",
+                "content": "Previous research summary from the actual execution:\n",
+            },
             {"role": "assistant", "content": "Recent research to keep"},
             {"role": "developer", "content": Agent.REPETITION_WARNING_PROMPT},
             {"role": "developer", "content": Agent.PRE_SYNTHESIS_PROMPT},
@@ -760,13 +765,18 @@ def test_synthesis_recovery_reserves_and_rechecks_actual_capacity(
         assert estimate_request.call_args_list[2].args[0] == SummaryService.SUMMARY_PROMPT
         _, projected_input, projected_tools = estimate_request.call_args_list[1].args
         assert projected_tools == []
-        assert projected_input[1]["content"] == "Previous research summary:\n"
+        assert projected_input[1]["content"] == (
+            "Previous research summary from the actual execution:\n"
+        )
         assert projected_input[-1]["content"].endswith("Termination reason: iteration_limit")
     if case == "recovered":
         assert requests[1].specific_system_prompt is None
         assert requests[1].input == [
             {"role": "user", "content": "Original question"},
-            {"role": "assistant", "content": "Previous research summary:\nBrief"},
+            {
+                "role": "assistant",
+                "content": "Previous research summary from the actual execution:\nBrief",
+            },
             {"role": "assistant", "content": "Recent research to keep"},
             {"role": "developer", "content": f"{Agent.SYNTHESIS_PROMPT}\n"
              "Termination reason: iteration_limit"},

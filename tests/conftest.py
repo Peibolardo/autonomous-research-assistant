@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -11,9 +11,14 @@ from openai.types.responses import Response
 from tavily import AsyncTavilyClient
 
 from app.core import lifespan
-from app.core.dependencies import get_agent_execution_service, get_session_service
+from app.core.dependencies import (
+    get_agent_execution_service,
+    get_artifact_service,
+    get_session_service,
+)
 from app.database.Database import Database
 from app.main import app
+from app.services.ArtifactService import ArtifactService
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
     DocumentGeneratorTool,
 )
@@ -76,7 +81,7 @@ def agent_client(
     # Exercise the real SSE orchestration while keeping persistence outside these agent tests.
     session_service = SimpleNamespace(
         resolve_session=AsyncMock(
-            side_effect=lambda *_args, **_kwargs: SimpleNamespace(id=uuid4()),
+            side_effect=lambda *_args, **_kwargs: SimpleNamespace(id=uuid4(), summary=None),
         ),
     )
     execution_service = SimpleNamespace(
@@ -88,6 +93,10 @@ def agent_client(
     monkeypatch.setitem(
         app.dependency_overrides, get_agent_execution_service, lambda: execution_service,
     )
+
+    artifact_service = Mock(spec=ArtifactService)
+    artifact_service.get_recent_artifacts_by_session_id.return_value = []
+    monkeypatch.setitem(app.dependency_overrides, get_artifact_service, lambda: artifact_service)
 
     database_factory = MagicMock(return_value=database)
     monkeypatch.setattr(lifespan, "Database", database_factory)
@@ -108,6 +117,8 @@ def agent_client(
         sdk_context.__aenter__.assert_awaited_once()
         tavily_factory.assert_called_once_with(api_key="unused-tavily-test-key")
         tavily_client.__aenter__.assert_awaited_once()
+        # Agent-loop tests assert provider call counts independently of session memory.
+        monkeypatch.setattr(app.state.session_memory_service, "schedule_summarization", Mock())
         yield client
 
     database.close.assert_awaited_once()

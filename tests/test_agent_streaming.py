@@ -1,15 +1,17 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
 from anyio import CancelScope
 from fastapi.testclient import TestClient
 from starlette.types import Message
+from stream_support import answer
 
 from app.agents.Agent import Agent
+from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.core.dependencies import get_agent_service
 from app.dto.agents.AgentRequest import AgentRequest
@@ -38,6 +40,7 @@ from app.main import app
 from app.router.AgentRouter import AgentStreamingResponse
 from app.services.AgentExecutionService import AgentExecutionService
 from app.services.AgentService import AgentService
+from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
 
 REQUEST = AgentRequest(message="Research this")
@@ -53,22 +56,19 @@ def lifecycle() -> tuple[AgentService, Mock, Mock]:
     executions = Mock(spec=AgentExecutionService)
     executions.start_execution.return_value = uuid4()
     agent = Mock(spec=Agent)
-    return AgentService(sessions, executions, ModelConfig(), agent), agent, executions
-
-
-def answer(status: AgentStatus = AgentStatus.COMPLETED) -> AgentResponse:
-    return AgentResponse.model_validate({
-        "id": "test", "model": "test", "status": status, "llm_status": "completed",
-        "termination_reason": "natural_completion", "content": "Result", "usage": None,
-        "iterations": 1, "tool_execution_count": {}, "execution_times": {},
-        "total_execution_time": 0.1, "context_compressions": 2, "tool_calls_count": 1,
-        "research_summary": "Saved summary",
-    })
+    artifacts = Mock(spec=ArtifactService)
+    artifacts.get_recent_artifacts_by_session_id.return_value = []
+    agent.agent_config = AgentConfig()
+    return AgentService(
+        sessions, executions, ModelConfig(), agent,
+        artifact_service=artifacts, session_memory_service=sessions,
+    ), agent, executions
 
 
 @pytest.mark.parametrize("status", [AgentStatus.COMPLETED, AgentStatus.PARTIAL])
 def test_done_waits_for_atomic_finalization_with_collected_records(
     lifecycle: tuple[AgentService, Mock, Mock], status: AgentStatus,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service, agent, executions = lifecycle
     artifact = ArtifactDTO(filename="report.md", file_path="report.md", artifact_type="markdown")
@@ -76,6 +76,7 @@ def test_done_waits_for_atomic_finalization_with_collected_records(
 
     async def run(
         *, message: str, execution_id: UUID, publisher: PublisherService,
+        session_summary: str | None, artifact_context: str | None,
     ) -> AgentResponse:
         executions.start_execution.assert_awaited_once()
         await publisher.publish(ToolCompletedEvent(
@@ -91,6 +92,19 @@ def test_done_waits_for_atomic_finalization_with_collected_records(
     async def verify() -> None:
         commit_started = asyncio.Event()
         commit_allowed = asyncio.Event()
+        memory_started = asyncio.Event()
+        memory_finished = asyncio.Event()
+        service.session_memory_service = SessionService(Mock())
+
+        async def trigger(*args: object) -> None:
+            memory_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                memory_finished.set()
+
+        memory_trigger = AsyncMock(side_effect=trigger)
+        monkeypatch.setattr(service.session_memory_service, "trigger_summarization", memory_trigger)
 
         async def finalize(**kwargs: object) -> None:
             commit_started.set()
@@ -105,9 +119,18 @@ def test_done_waits_for_atomic_finalization_with_collected_records(
         terminal = asyncio.create_task(anext(stream))
         await asyncio.wait_for(commit_started.wait(), 2)
         assert not terminal.done()  # A blocked commit must also block the terminal event.
+        assert not service.session_memory_service._summary_tasks
         commit_allowed.set()
         done = await asyncio.wait_for(terminal, 2)
         assert isinstance(done, DoneEvent) and done.status.value == status.value
+        await asyncio.wait_for(memory_started.wait(), 2)
+        assert not memory_finished.is_set()
+        memory_trigger.assert_awaited_once_with(
+            executions.start_execution.await_args.args[0], REQUEST.message, done.response,
+            [artifact],
+        )
+        await service.session_memory_service.close_summarization()
+        assert memory_finished.is_set()
         await stream.aclose()  # Disconnection after Done must not overwrite the committed result.
         executions.fail_execution.assert_not_awaited()
         kwargs = executions.finalize_execution.await_args.kwargs
@@ -144,6 +167,7 @@ def test_failed_stream_persists_once_before_terminal_error(
         await stream.aclose()
         executions.fail_execution.assert_awaited_once()
         assert executions.finalize_execution.await_count == int(case == "finalization")
+        getattr(service.session_memory_service, "schedule_summarization").assert_not_called()
 
     asyncio.run(verify())
 
@@ -195,6 +219,7 @@ def test_disconnect_stops_producer_and_finishes_failure_cleanup(
                     await anext(stream)
 
         assert stopped.is_set()
+        getattr(service.session_memory_service, "schedule_summarization").assert_not_called()
         executions.finalize_execution.assert_not_awaited()
         executions.fail_execution.assert_awaited_once()
 
@@ -249,6 +274,7 @@ def test_concurrent_streams_share_no_events_or_publisher(
 
         async def run(
             *, message: str, execution_id: UUID, publisher: PublisherService,
+            session_summary: str | None, artifact_context: str | None,
         ) -> AgentResponse:
             publishers.append(publisher)
             if len(publishers) == 2:

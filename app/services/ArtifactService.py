@@ -75,6 +75,9 @@ class ArtifactService:
 
         raise ArtifactFileNotFoundError("Artifact file not found.")
 
+    """
+    Read an artifact's UTF-8 content from the verified storage path.
+    """
     async def read_artifact_content(self, artifact: ArtifactDTO) -> str:
 
         file_path = self._resolve_file(artifact.file_path)

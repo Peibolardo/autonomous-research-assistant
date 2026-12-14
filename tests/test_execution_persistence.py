@@ -1,17 +1,23 @@
 import asyncio
 import os
 from datetime import UTC, datetime
-from unittest.mock import MagicMock
+from pathlib import Path
+from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
+import tiktoken
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.client.LLMClient import LLMClient
+from app.config.AgentConfig import AgentConfig
+from app.config.ModelConfig import ModelConfig
 from app.database.Base import Base
 from app.dto.agents.AgentResponse import AgentResponse
 from app.dto.events.ExecutionEvent import ToolErrorEvent
+from app.dto.llms.LLMResponse import LLMResponse
 from app.dto.persistence.ArtifactDTO import ArtifactDTO
 from app.dto.persistence.SessionDTO import SessionCreate
 from app.enums.AgentTerminationReason import AgentTerminationReason
@@ -20,9 +26,11 @@ from app.exceptions.custom_exceptions.PersistenceExceptions import (
     ExecutionStateError,
     SessionNotFoundError,
 )
+from app.infraestructure.SummaryService import SummaryService
 from app.mappers.PersistenceMappers import PersistenceMappers
 from app.models.AgentExecution import AgentExecution
 from app.services.AgentExecutionService import AgentExecutionService
+from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
 
 
@@ -81,7 +89,9 @@ def test_finalization_hands_child_writes_and_failures_to_one_transaction() -> No
     db.commit.assert_not_awaited()
 
 
-def test_postgresql_lifecycle_and_atomic_rollback_in_isolated_schema() -> None:
+def test_postgresql_lifecycle_and_atomic_rollback_in_isolated_schema(
+    tmp_path: Path, tokenizer_encoding: tiktoken.Encoding,
+) -> None:
     database_url = os.environ.get("ARA_TEST_DATABASE_URL")
     if database_url is None:
         pytest.skip(
@@ -145,6 +155,30 @@ def test_postgresql_lifecycle_and_atomic_rollback_in_isolated_schema() -> None:
             assert failed.completed_at is not None
             assert await service.get_execution_steps(failed_id) == []
             assert await service.get_execution_artifacts(failed_id) == []
+
+            llm = Mock(spec=LLMClient)
+            llm.generate.return_value = LLMResponse(
+                id="summary", model=final.model, status="completed", output_text="Research memory",
+                output_items=[], usage=None,
+            )
+            artifact_service = ArtifactService(factory, tmp_path)
+            (tmp_path / stored.filename).write_text("Saved artifact finding", encoding="utf-8")
+            memory = SessionService(
+                factory,
+                summary_service=SummaryService(llm, ModelConfig(), AgentConfig()),
+                artifact_service=artifact_service,
+            )
+            assert await artifact_service.get_recent_artifacts_by_session_id(session.id, 2) == [
+                stored,
+            ]
+            last_activity = (await sessions.get_session(session.id)).updated_at
+            await memory.trigger_summarization(session.id, "Question", response(), [stored])
+
+            remembered = await sessions.get_session(session.id)
+            assert remembered.summary == "Research memory"
+            assert remembered.updated_at == last_activity
+            assert await service.get_execution(execution_id) == final
+            llm.generate.assert_awaited_once()
             assert [item.id for item in await service.get_session_executions(session.id)] == [
                 failed_id, execution_id,
             ]

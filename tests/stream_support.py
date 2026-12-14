@@ -3,8 +3,10 @@ from typing import Any
 
 from httpx2 import Response
 
+from app.dto.agents.AgentResponse import AgentResponse
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
+from app.enums.AgentStatus import AgentStatus
 from app.infraestructure.PublisherService import PublisherService
 from app.state.ExecutionState import ExecutionState
 from app.tools.ToolBatchExecutor import ToolBatchExecutor
@@ -23,6 +25,16 @@ def stream_events(response: Response) -> list[dict[str, Any]]:
     assert events[0]["type"] == "metadata"
     assert all(event["execution_id"] == events[0]["execution_id"] for event in events)
     return events
+
+
+def answer(status: AgentStatus = AgentStatus.COMPLETED) -> AgentResponse:
+    return AgentResponse.model_validate({
+        "id": "test", "model": "test", "status": status, "llm_status": "completed",
+        "termination_reason": "natural_completion", "content": "Result", "usage": None,
+        "iterations": 1, "tool_execution_count": {}, "execution_times": {},
+        "total_execution_time": 0.1, "context_compressions": 2, "tool_calls_count": 1,
+        "research_summary": "Saved summary",
+    })
 
 
 def done_payload(response: Response) -> dict[str, Any]:

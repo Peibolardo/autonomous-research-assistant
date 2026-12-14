@@ -14,6 +14,9 @@ from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegis
 from app.config.TavilySettings import TavilySettings
 from app.core.config import Settings
 from app.database.Database import Database
+from app.infraestructure.SummaryService import SummaryService
+from app.services.ArtifactService import ArtifactService
+from app.services.SessionService import SessionService
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
     DocumentGeneratorTool,
@@ -32,10 +35,10 @@ Initialize the PostgreSQL connection pool and both shared SDK clients at startup
 Verify the database connection before opening the SDK clients. Use OpenAIClient
 for LLM requests and share AsyncTavilyClient between web search and web fetch.
 
-Publish the database, LLM client, configurations, registry, and executor through
-app.state.
+Publish the database, LLM client, configurations, registry, executor, and shared
+session memory service through app.state.
 
-Release the database pool and SDK clients when the lifespan exits.
+Cancel pending session memory work before releasing the SDK clients and database pool.
 """
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -73,7 +76,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             tool_registry = ToolRegistry()
             await register_tools(tool_registry, tavily_client)
 
-            app.state.llm_client = OpenAIClient(client)
+            llm_client = OpenAIClient(client)
+            session_memory_service = SessionService(
+                database.session_factory,
+                summary_service=SummaryService(llm_client, model_config, agent_config),
+                artifact_service=ArtifactService(
+                    database.session_factory, DocumentGeneratorTool.STORAGE_DIR,
+                ),
+            )
+
+            app.state.llm_client = llm_client
+            app.state.session_memory_service = session_memory_service
             app.state.model_config = model_config
             app.state.agent_config = agent_config
             app.state.tool_registry = tool_registry
@@ -84,7 +97,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             logger.info("Connection established with %s", model_config.model)
 
 
-            yield
+            try:
+                yield
+            finally:
+                await session_memory_service.close_summarization()
 
     finally:
 

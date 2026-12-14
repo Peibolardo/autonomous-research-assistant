@@ -39,3 +39,15 @@ class SessionRepository(BaseRepository[Session]):
             .values(updated_at=func.greatest(Session.updated_at, updated_at))
         )
         await self.db.execute(stmt)
+
+    """
+    Save session memory without changing the last execution activity timestamp.
+    """
+    async def update_summary(self, session_id: UUID, summary: str) -> bool:
+        stmt = (
+            update(Session)
+            .where(Session.id == session_id)
+            .values(summary=summary, updated_at=Session.updated_at)
+            .returning(Session.id)
+        )
+        return await self.db.scalar(stmt) is not None
