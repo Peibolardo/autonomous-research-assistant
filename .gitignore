@@ -225,3 +225,5 @@ __marimo__/
 # Document storage
 
 /app/storage
+
+/eventflow.md

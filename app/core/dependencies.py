@@ -1,0 +1,121 @@
+from typing import Annotated, cast
+
+from fastapi import Depends, Request
+
+from app.agents.Agent import Agent
+from app.client.LLMClient import LLMClient
+from app.config.AgentConfig import AgentConfig
+from app.config.ModelConfig import ModelConfig
+from app.database.Database import Database
+from app.services.AgentExecutionService import AgentExecutionService
+from app.services.AgentService import AgentService
+from app.services.ArtifactService import ArtifactService
+from app.services.SessionService import SessionService
+from app.tools.implementations.document_generator.DocumentGeneratorTool import DocumentGeneratorTool
+from app.tools.ToolExecutor import ToolExecutor
+from app.tools.ToolRegistry import ToolRegistry
+
+"""
+Retrieve the shared LLM client.
+"""
+def get_llm_client(request: Request) -> LLMClient:
+    return cast(LLMClient, request.app.state.llm_client)
+
+
+"""
+Retrieve the default model configuration.
+"""
+def get_model_config(request: Request) -> ModelConfig:
+    return cast(ModelConfig, request.app.state.model_config)
+
+
+"""
+Retrieve the agent configuration initialized by the application lifespan.
+"""
+def get_agent_config(request: Request) -> AgentConfig:
+    return cast(AgentConfig, request.app.state.agent_config)
+
+
+"""
+Retrieve the tool registry initialized by the application lifespan.
+"""
+def get_tool_registry(request: Request) -> ToolRegistry:
+    return request.app.state.tool_registry
+
+
+"""
+Retrieve the shared executor that uses the application tool registry.
+"""
+def get_tool_executor(request: Request) -> ToolExecutor:
+    return request.app.state.tool_executor
+
+
+"""
+Create an agent for the request using the shared client, configurations,
+registry, and executor.
+"""
+def get_agent(
+    llm_client: Annotated[LLMClient, Depends(get_llm_client)],
+    config: Annotated[ModelConfig, Depends(get_model_config)],
+    agent_config: Annotated[AgentConfig, Depends(get_agent_config)],
+    tool_registry: Annotated[ToolRegistry, Depends(get_tool_registry)],
+    tool_executor: Annotated[ToolExecutor, Depends(get_tool_executor)],
+
+) -> Agent:
+    return Agent(
+        llm_client=llm_client,
+        config=config,
+        agent_config=agent_config,
+        tool_registry=tool_registry,
+        tool_executor=tool_executor,
+    )
+
+
+
+"""
+Retrieve the database initialized by the application lifespan.
+"""
+def get_database(request: Request) -> Database:
+    return cast(Database, request.app.state.database)
+
+
+"""
+Provide session operations backed by the shared async session factory.
+"""
+def get_session_service(database: Annotated[Database, Depends(get_database)]) -> SessionService:
+    return SessionService(database.session_factory)
+
+
+"""
+Provide execution persistence backed by the shared async session factory.
+"""
+def get_agent_execution_service(
+    database: Annotated[Database, Depends(get_database)],
+) -> AgentExecutionService:
+    return AgentExecutionService(database.session_factory)
+
+
+
+"""
+Provide the agent service using the existing request-scoped dependencies.
+"""
+def get_agent_service(
+    session_service: Annotated[SessionService, Depends(get_session_service)],
+    execution_service: Annotated[AgentExecutionService, Depends(get_agent_execution_service)],
+    config: Annotated[ModelConfig, Depends(get_model_config)],
+    agent: Annotated[Agent, Depends(get_agent)],
+) -> AgentService:
+    return AgentService(
+        session_service=session_service,
+        execution_service=execution_service,
+        config=config,
+        agent=agent,
+    )
+
+
+
+"""
+Provide artifact operations using the shared session factory and local document storage.
+"""
+def get_artifact_service(database: Annotated[Database, Depends(get_database)]) -> ArtifactService:
+    return ArtifactService(database.session_factory, DocumentGeneratorTool.STORAGE_DIR)

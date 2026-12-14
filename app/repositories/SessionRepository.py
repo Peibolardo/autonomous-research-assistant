@@ -1,4 +1,7 @@
-from sqlalchemy import select
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.Session import Session
@@ -25,3 +28,14 @@ class SessionRepository(BaseRepository[Session]):
         result = await self.db.scalars(stmt)
 
         return list(result.all())
+
+    """
+    Advance session activity without overwriting a later timestamp from another execution.
+    """
+    async def touch(self, session_id: UUID, updated_at: datetime) -> None:
+        stmt = (
+            update(Session)
+            .where(Session.id == session_id)
+            .values(updated_at=func.greatest(Session.updated_at, updated_at))
+        )
+        await self.db.execute(stmt)

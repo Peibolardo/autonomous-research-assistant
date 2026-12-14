@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import pytest
 import tiktoken
@@ -10,6 +11,7 @@ from openai.types.responses import Response
 from tavily import AsyncTavilyClient
 
 from app.core import lifespan
+from app.core.dependencies import get_agent_execution_service, get_session_service
 from app.database.Database import Database
 from app.main import app
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
@@ -70,6 +72,23 @@ def agent_client(
     database_url = "postgresql+asyncpg://test:test@localhost/test"
     monkeypatch.setenv("DATABASE_URL", database_url)
     database = MagicMock(spec=Database)
+    database.session_factory = MagicMock()
+    # Exercise the real SSE orchestration while keeping persistence outside these agent tests.
+    session_service = SimpleNamespace(
+        resolve_session=AsyncMock(
+            side_effect=lambda *_args, **_kwargs: SimpleNamespace(id=uuid4()),
+        ),
+    )
+    execution_service = SimpleNamespace(
+        start_execution=AsyncMock(side_effect=lambda *_: uuid4()),
+        finalize_execution=AsyncMock(),
+        fail_execution=AsyncMock(),
+    )
+    monkeypatch.setitem(app.dependency_overrides, get_session_service, lambda: session_service)
+    monkeypatch.setitem(
+        app.dependency_overrides, get_agent_execution_service, lambda: execution_service,
+    )
+
     database_factory = MagicMock(return_value=database)
     monkeypatch.setattr(lifespan, "Database", database_factory)
 

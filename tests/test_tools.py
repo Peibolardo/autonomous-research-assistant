@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import Field, ValidationError
+from stream_support import execute_batch
 
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
@@ -380,7 +381,7 @@ def test_tool_batch_limits_concurrency_and_preserves_order(
             for call_id in ("first", "second", "third", "serial", "after")
         ]
 
-        results = await asyncio.wait_for(batch_executor.execute_batch(calls, 2), timeout=2)
+        results = await asyncio.wait_for(execute_batch(batch_executor, calls, 2), timeout=2)
 
         assert peak_concurrency == 2
         assert completed[0] == "second"

@@ -1,6 +1,7 @@
 import asyncio
 import json
 from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import httpx2
 import pytest
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 from openai import APIConnectionError
 from openai.types.responses import Response, ResponseFunctionToolCall
 from openai.types.responses.response import IncompleteDetails
+from stream_support import done_payload, error_payload, stream_events
 
 from app.agents.Agent import Agent
 from app.client.LLMClient import LLMClient
@@ -19,6 +21,7 @@ from app.dto.tools.ToolResult import ToolResult
 from app.enums.AgentTerminationReason import AgentTerminationReason
 from app.exceptions.custom_exceptions.AgentExceptions import AgentTokenLimitError
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
+from app.infraestructure.PublisherService import PublisherService
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.state.AgentState import AgentState
@@ -64,7 +67,7 @@ def test_agent_feeds_back_multiple_tools_and_recovers_on_a_later_iteration(
     response = agent_client.post("/agent/run", json={"message": "Calculate and recover."})
 
     assert response.status_code == 200
-    payload = response.json()
+    payload = done_payload(response)
     assert payload["content"] == "Test answer"
     assert payload["iterations"] == 3
     assert payload["tool_execution_count"] == {
@@ -133,9 +136,9 @@ def test_agent_reserves_the_last_model_turn_for_synthesis(
     response = agent_client.post("/agent/run", json={"message": "Run tools repeatedly."})
 
     assert response.status_code == 200
-    assert response.json()["status"] == "partial"
-    assert response.json()["termination_reason"] == "iteration_limit"
-    assert response.json()["iterations"] == 3
+    assert done_payload(response)["status"] == "partial"
+    assert done_payload(response)["termination_reason"] == "iteration_limit"
+    assert done_payload(response)["iterations"] == 3
     assert create_response.await_args_list[-1].kwargs["tools"] == []
     assert create_response.await_count == 3
     assert [entry.args[0].call_id for entry in execute_tool.await_args_list] == [
@@ -158,8 +161,8 @@ def test_agent_seeds_original_request_when_synthesis_is_the_first_call(
     response = agent_client.post("/agent/run", json={"message": "Summarize the research."})
 
     assert response.status_code == 200
-    assert response.json()["iterations"] == 1
-    assert response.json()["termination_reason"] == "iteration_limit"
+    assert done_payload(response)["iterations"] == 1
+    assert done_payload(response)["termination_reason"] == "iteration_limit"
     invocation = create_response.await_args_list[0].kwargs
     user_items = [item for item in invocation["input"] if item.get("role") == "user"]
     assert user_items == [{"role": "user", "content": "Summarize the research."}]
@@ -234,10 +237,13 @@ def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
 
     execute_loop = AsyncMock(wraps=agent._execute_loop)
     monkeypatch.setattr(agent, "_execute_loop", execute_loop)
-    result = asyncio.run(agent.run("First run"))
-    next_result = asyncio.run(agent.run("Second run"))
+    first_id, second_id = uuid4(), uuid4()
+    result = asyncio.run(agent.run(PublisherService(), first_id, "First run"))
+    next_result = asyncio.run(agent.run(PublisherService(), second_id, "Second run"))
 
     first_state, second_state = (call.args[0] for call in execute_loop.await_args_list)
+    assert first_state.execution.execution_id == first_id
+    assert second_state.execution.execution_id == second_id
     assert first_state.research.request_message == "First run"
     assert second_state.research.request_message == "Second run"
     assert first_state.research.execution_history
@@ -288,7 +294,7 @@ def test_agent_blocks_equivalent_tool_call_and_warns_on_next_turn(
     response = agent_client.post("/agent/run", json={"message": "Calculate 2 + 2."})
 
     assert response.status_code == 200
-    counts = response.json()["tool_execution_count"]
+    counts = done_payload(response)["tool_execution_count"]
     assert counts["successful_tools"] == 1
     assert counts["rejected_tools"] == 1
     next_input = create_response.await_args_list[1].kwargs["input"]
@@ -338,9 +344,9 @@ def test_agent_reduces_output_allocation_as_usage_accumulates(
     second = agent_client.post("/agent/run", json={"message": "Start over."})
 
     assert first.status_code == second.status_code == 200
-    assert first.json()["iterations"] == 2
-    assert first.json()["usage"]["total_tokens"] == 64
-    assert second.json()["iterations"] == 1
+    assert done_payload(first)["iterations"] == 2
+    assert done_payload(first)["usage"]["total_tokens"] == 64
+    assert done_payload(second)["iterations"] == 1
     assert [call.kwargs["max_output_tokens"] for call in create_response.await_args_list] == [
         110, 58, 110,
     ]
@@ -375,8 +381,8 @@ def test_agent_skips_rejected_execution_turn_and_uses_full_synthesis_budget(
     response = agent_client.post("/agent/run", json={"message": "Calculate and finish."})
 
     assert response.status_code == 200
-    assert response.json()["termination_reason"] == "token_limit"
-    assert response.json()["iterations"] == 2
+    assert done_payload(response)["termination_reason"] == "token_limit"
+    assert done_payload(response)["iterations"] == 2
     assert estimate_request.call_count == 3
     assert create_response.await_count == 2
     execution, synthesis = (call.kwargs for call in create_response.await_args_list)
@@ -412,7 +418,9 @@ def test_rejected_synthesis_does_not_invoke_provider_or_increment_iteration(
     estimate_request.return_value = 15
 
     with pytest.raises(AgentTokenLimitError, match="Insufficient remaining token budget"):
-        asyncio.run(agent._synthesize(state, AgentTerminationReason.TOKEN_LIMIT))
+        asyncio.run(agent._synthesize(
+            state, AgentTerminationReason.TOKEN_LIMIT, PublisherService(),
+        ))
 
     assert state.execution.iteration == 1
     create_response.assert_not_awaited()
@@ -452,14 +460,15 @@ def test_agent_synthesizes_after_limited_response_without_replaying_partial_outp
     assert synthesis["input"][0] == {"role": "user", "content": "Finish the research."}
     assert synthesis["input"][1]["role"] == "developer"
     if synthesis_incomplete:
-        assert response.status_code == 502
-        assert response.json() == {"error": "Synthesis response status: incomplete"}
+        terminal = error_payload(response)
+        assert terminal["error"] == "Synthesis response status: incomplete"
+        assert terminal["termination_reason"] == "llm_failure"
     else:
         assert response.status_code == 200
-        assert response.json()["status"] == "partial"
-        assert response.json()["termination_reason"] == "token_limit"
-        assert response.json()["usage"]["total_tokens"] == 64
-        assert response.json()["iterations"] == 2
+        assert done_payload(response)["status"] == "partial"
+        assert done_payload(response)["termination_reason"] == "token_limit"
+        assert done_payload(response)["usage"]["total_tokens"] == 64
+        assert done_payload(response)["iterations"] == 2
 
 
 @pytest.mark.parametrize(
@@ -511,8 +520,8 @@ def test_agent_compression_keeps_recent_tool_context(
     response = agent_client.post("/agent/run", json={"message": "Compare the results."})
 
     assert response.status_code == 200
-    assert response.json()["iterations"] == 3
-    assert response.json()["usage"]["total_tokens"] == (128 if case == "compressed" else 96)
+    assert done_payload(response)["iterations"] == 3
+    assert done_payload(response)["usage"]["total_tokens"] == (128 if case == "compressed" else 96)
     assert create_response.await_count == (4 if attempted else 3)
     prompts = [call.kwargs["instructions"] for call in create_response.await_args_list]
     default_prompt = app.state.model_config.system_prompt
@@ -520,7 +529,15 @@ def test_agent_compression_keeps_recent_tool_context(
         [SummaryService.SUMMARY_PROMPT] if attempted else []
     ) + [default_prompt]
 
+    compression_events = [
+        item for item in stream_events(response) if item.get("step_type") == "context_compression"
+    ]
+    expected_outcome = "context_compressed" if case == "compressed" else "llm_error"
+    assert [item["type"] for item in compression_events] == (
+        ["llm_started", expected_outcome] if attempted else []
+    )
     if attempted:
+        assert compression_events[0]["step_id"] == compression_events[1]["step_id"]
         summary_request = create_response.await_args_list[2].kwargs
         assert summary_request["tools"] == []
         summary_input = json.loads(summary_request["input"][0]["content"])
@@ -610,7 +627,9 @@ def test_compression_reserves_next_research_invocation(
     monkeypatch.setattr(agent.summary_service, "summarize", summarize)
 
     execution_budget = agent.execution_policy.get_remaining_execution_budget(state.execution)
-    asyncio.run(agent._trigger_summarization(state, next_context, tools, execution_budget))
+    asyncio.run(agent._trigger_summarization(
+        state, next_context, tools, execution_budget, PublisherService(),
+    ))
 
     assert estimate_request.call_args_list[0].args == (
         agent.model_config.system_prompt,
@@ -718,11 +737,11 @@ def test_synthesis_recovery_reserves_and_rechecks_actual_capacity(
     client.generate.side_effect = [final] if case == "affordable" else [summary, final]
 
     if case in {"affordable", "recovered"}:
-        assert asyncio.run(agent._synthesize(state, reason)) is final
+        assert asyncio.run(agent._synthesize(state, reason, PublisherService())) is final
         assert state.execution.iteration == 2
     else:
         with pytest.raises(AgentTokenLimitError, match="Insufficient remaining token budget"):
-            asyncio.run(agent._synthesize(state, reason))
+            asyncio.run(agent._synthesize(state, reason, PublisherService()))
         assert state.execution.iteration == 1
 
     requests = [call.args[0] for call in client.generate.await_args_list]
@@ -801,7 +820,9 @@ def test_unsuccessful_compression_preserves_research_and_counts_attempt(
 
     next_context = state.research.build_context(after_compression=True)
     remaining_budget = agent.execution_policy.get_remaining_execution_budget(state.execution)
-    compression = agent._trigger_summarization(state, next_context, [], remaining_budget)
+    compression = agent._trigger_summarization(
+        state, next_context, [], remaining_budget, PublisherService(),
+    )
     if failure in propagated:
         with pytest.raises(propagated[failure]):
             asyncio.run(compression)

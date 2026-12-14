@@ -6,10 +6,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai.types.responses import Response, ResponseFunctionToolCall
+from stream_support import done_payload, error_payload, execute_batch
 
 from app.agents.Agent import Agent
+from app.dto.events.OperationContext import OperationContext
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
+from app.infraestructure.PublisherService import PublisherService
 from app.state.ExecutionState import ExecutionState
 from app.tools.ToolBatchExecutor import ToolBatchExecutor
 
@@ -32,23 +35,23 @@ def success(call: ToolCall) -> ToolResult:
 
 
 def test_empty_batch(batch_executor: ToolBatchExecutor) -> None:
-    assert asyncio.run(batch_executor.execute_batch([], 2)) == []
+    assert asyncio.run(execute_batch(batch_executor, [], 2)) == []
 
 
 @pytest.mark.parametrize("limit", [0, -1])
 def test_invalid_concurrency_limit(batch_executor: ToolBatchExecutor, limit: int) -> None:
     with pytest.raises(ValueError, match="must be positive"):
-        asyncio.run(batch_executor.execute_batch([], limit))
+        asyncio.run(execute_batch(batch_executor, [], limit))
 
 
 def test_single_call_and_unknown_tool_use_the_existing_executor(
     batch_executor: ToolBatchExecutor,
 ) -> None:
-    results = asyncio.run(batch_executor.execute_batch([make_call("known")], 2))
+    results = asyncio.run(execute_batch(batch_executor, [make_call("known")], 2))
     assert len(results) == 1
     assert results[0].success and results[0].output == "4.0"
 
-    results = asyncio.run(batch_executor.execute_batch([make_call("unknown", "unknown")], 2))
+    results = asyncio.run(execute_batch(batch_executor, [make_call("unknown", "unknown")], 2))
     assert results == [
         ToolResult(call_id="unknown", name="unknown", success=False, error="Tool is not registered")
     ]
@@ -58,7 +61,7 @@ def test_expected_tool_failure_does_not_interrupt_siblings(
     batch_executor: ToolBatchExecutor,
 ) -> None:
     calls = [make_call("bad", arguments='{"expression":"1/0"}'), make_call("good")]
-    failed, succeeded = asyncio.run(batch_executor.execute_batch(calls, 2))
+    failed, succeeded = asyncio.run(execute_batch(batch_executor, calls, 2))
     assert failed.call_id == "bad" and failed.error == "Tool execution failed"
     assert succeeded.call_id == "good" and succeeded.output == "4.0"
 
@@ -90,8 +93,19 @@ def test_different_compatible_tools_share_a_group_and_reuse_a_permit(
             return success(call)
 
         monkeypatch.setattr(batch_executor.tool_executor, "execute_tool", execute)
-        results = await asyncio.wait_for(batch_executor.execute_batch(calls, 2), timeout=2)
+        publisher = PublisherService()
+        results = await asyncio.wait_for(execute_batch(batch_executor, calls, 2, publisher), 2)
         assert [result.call_id for result in results] == ["first", "second", "waiting"]
+        await publisher.close()
+        events = [event.model_dump(mode="json") async for event in publisher.subscribe()]
+        started = [item for item in events if item["type"] == "tool_started"]
+        finished = [item for item in events if item["type"] == "tool_completed"]
+        assert [item["sequence"] for item in started] == [1, 2, 3]
+        assert [item["sequence"] for item in finished] == [2, 3, 1]
+        assert events.index(finished[0]) < events.index(started[-1])
+        assert {item["sequence"]: item["step_id"] for item in started} == {
+            item["sequence"]: item["step_id"] for item in finished
+        }
 
     asyncio.run(verify())
 
@@ -115,7 +129,7 @@ def test_calls_run_sequentially_at_limit_one_or_when_exclusive(
 
     monkeypatch.setattr(batch_executor.tool_executor, "execute_tool", execute)
     calls = [make_call("first", tool_name), make_call("second", tool_name)]
-    results = asyncio.run(batch_executor.execute_batch(calls, limit))
+    results = asyncio.run(execute_batch(batch_executor, calls, limit))
     assert [result.call_id for result in results] == finished == ["first", "second"]
 
 
@@ -147,7 +161,7 @@ def test_unexpected_error_cancels_siblings_and_prevents_later_groups(
             make_call("later", "document_generation"),
         ]
         with pytest.raises(RuntimeError) as error:
-            await asyncio.wait_for(batch_executor.execute_batch(calls, 2), timeout=2)
+            await asyncio.wait_for(execute_batch(batch_executor, calls, 2), timeout=2)
 
         assert error.value is failure
         assert sibling_cleaned.is_set()
@@ -166,12 +180,15 @@ def test_parent_cancellation_cleans_up_running_and_waiting_tasks(
         cleaned: set[str] = set()
         execute_with_semaphore = batch_executor._execute_with_semaphore
 
-        async def track_task(call: ToolCall, semaphore: asyncio.Semaphore) -> ToolResult:
+        async def track_task(
+            call: ToolCall, semaphore: asyncio.Semaphore,
+            context: OperationContext, publisher: PublisherService,
+        ) -> ToolResult:
             if call.call_id == "queued":
                 assert semaphore.locked()
                 waiting.set()
             try:
-                return await execute_with_semaphore(call, semaphore)
+                return await execute_with_semaphore(call, semaphore, context, publisher)
             finally:
                 cleaned.add(call.call_id)
 
@@ -184,7 +201,7 @@ def test_parent_cancellation_cleans_up_running_and_waiting_tasks(
         monkeypatch.setattr(batch_executor, "_execute_with_semaphore", track_task)
         monkeypatch.setattr(batch_executor.tool_executor, "execute_tool", execute)
         calls = [make_call("running"), make_call("queued")]
-        parent = asyncio.create_task(batch_executor.execute_batch(calls, 1))
+        parent = asyncio.create_task(execute_batch(batch_executor, calls, 1))
         try:
             await asyncio.wait_for(active.wait(), timeout=2)
             await asyncio.wait_for(waiting.wait(), timeout=2)
@@ -230,8 +247,9 @@ def test_global_agent_timeout_interrupts_the_concurrent_batch(
 
     response = agent_client.post("/agent/run", json={"message": "Run two tools."})
 
-    assert response.status_code == 504
-    assert response.json() == {"error": "Agent execution timed out."}
+    terminal = error_payload(response)
+    assert terminal["error"] == "Agent execution timed out."
+    assert terminal["termination_reason"] == "timeout"
     assert started == cleaned == {"one", "two"}
 
 
@@ -279,7 +297,7 @@ def test_fully_rejected_batch_sends_failed_outputs_after_an_expected_tool_error(
     monkeypatch.setattr(app.state.agent_config, "max_iterations", 4)
     monkeypatch.setattr(app.state.agent_config, "max_tool_calls", 1)
     monkeypatch.setattr(app.state.agent_config, "max_identical_tool_calls", 1)
-    timer = Mock(side_effect=[0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+    timer = Mock(side_effect=[0.0, 0.5, 1.0, 2.0, 2.5, 3.5, 4.0])
     monkeypatch.setattr("app.agents.Agent.perf_counter", timer)
     execute = AsyncMock(wraps=app.state.tool_executor.execute_tool)
     monkeypatch.setattr(app.state.tool_executor, "execute_tool", execute)
@@ -303,14 +321,15 @@ def test_fully_rejected_batch_sends_failed_outputs_after_an_expected_tool_error(
     response = agent_client.post("/agent/run", json={"message": "Try division."})
 
     assert response.status_code == 200
-    counts = response.json()["tool_execution_count"]
+    counts = done_payload(response)["tool_execution_count"]
     assert counts["failed_tools"] == 1
     assert counts["rejected_tools"] == 2
     assert counts["total_tools"] == 3
     execute.assert_awaited_once()
     assert [len(entry.args[0]) for entry in execute_batch.await_args_list] == [1, 0]
-    assert response.json()["execution_times"]["tools_execution_time"] == 1.0
-    assert timer.call_count == 4
+    assert done_payload(response)["execution_times"]["tools_execution_time"] == 1.0
+    # Run start/end, three LLM starts, and one admitted batch start/end.
+    assert timer.call_count == 7
     next_input = create_response.await_args_list[2].kwargs["input"]
     outputs = [item for item in next_input if item.get("type") == "function_call_output"]
     assert [item["call_id"] for item in outputs] == [call.call_id for call in calls]

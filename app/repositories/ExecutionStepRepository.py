@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,4 +26,16 @@ class ExecutionStepRepository(BaseRepository[ExecutionStep]):
 
         result = await self.db.scalars(stmt)
 
+        return list(result.all())
+
+    """
+    Return an execution's steps by logical sequence.
+    """
+    async def find_by_execution_id(self, execution_id: UUID) -> list[ExecutionStep]:
+        stmt = (
+            select(ExecutionStep)
+            .where(ExecutionStep.execution_id == execution_id)
+            .order_by(ExecutionStep.sequence)
+        )
+        result = await self.db.scalars(stmt)
         return list(result.all())

@@ -15,6 +15,14 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMProviderError,
     LLMRateLimitError,
 )
+from app.exceptions.custom_exceptions.PersistenceExceptions import (
+    ArtifactFileNotFoundError,
+    ArtifactNotFoundError,
+    ExecutionNotFoundError,
+    ExecutionStateError,
+    PersistenceError,
+    SessionNotFoundError,
+)
 
 
 class ExceptionHandler:
@@ -49,5 +57,27 @@ class ExceptionHandler:
             status_code = status.HTTP_502_BAD_GATEWAY
         else:
             status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+
+        return JSONResponse(status_code=status_code, content={"error": str(exc)})
+
+
+
+    """
+    Return safe persistence errors using the existing JSON error response.
+    """
+    @staticmethod
+    async def handle_persistence_exception(request: Request, exc: PersistenceError) -> JSONResponse:
+        if isinstance(exc, (
+            SessionNotFoundError, ExecutionNotFoundError, ArtifactNotFoundError,
+            ArtifactFileNotFoundError,
+        )):
+            status_code = status.HTTP_404_NOT_FOUND
+        elif isinstance(exc, ExecutionStateError):
+            status_code = status.HTTP_409_CONFLICT
+        else:
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={"error": "Persistence operation failed."},
+            )
 
         return JSONResponse(status_code=status_code, content={"error": str(exc)})
