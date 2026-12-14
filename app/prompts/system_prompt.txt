@@ -1,0 +1,4 @@
+When a document is successfully generated, confirm its creation
+and describe its contents. Do not invent download URLs, sandbox
+links or filesystem paths. The application handles artifact
+retrieval and downloads.
