@@ -1,6 +1,7 @@
 import asyncio
 import json
 from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import httpx2
 import pytest
@@ -19,6 +20,7 @@ from app.dto.tools.ToolResult import ToolResult
 from app.enums.AgentTerminationReason import AgentTerminationReason
 from app.exceptions.custom_exceptions.AgentExceptions import AgentTokenLimitError
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
+from app.infraestructure.PublisherService import PublisherService
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.state.AgentState import AgentState
@@ -234,10 +236,13 @@ def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
 
     execute_loop = AsyncMock(wraps=agent._execute_loop)
     monkeypatch.setattr(agent, "_execute_loop", execute_loop)
-    result = asyncio.run(agent.run("First run"))
-    next_result = asyncio.run(agent.run("Second run"))
+    first_id, second_id = uuid4(), uuid4()
+    result = asyncio.run(agent.run(PublisherService(), first_id, "First run"))
+    next_result = asyncio.run(agent.run(PublisherService(), second_id, "Second run"))
 
     first_state, second_state = (call.args[0] for call in execute_loop.await_args_list)
+    assert first_state.execution.execution_id == first_id
+    assert second_state.execution.execution_id == second_id
     assert first_state.research.request_message == "First run"
     assert second_state.research.request_message == "Second run"
     assert first_state.research.execution_history

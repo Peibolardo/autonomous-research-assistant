@@ -1,9 +1,11 @@
 import asyncio
 import logging
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 from typing import cast
+from uuid import UUID, uuid4
 
 from openai.types.responses import FunctionToolParam, ResponseInputParam
 
@@ -114,10 +116,13 @@ class Agent:
     Translate expiration of that deadline into AgentTimeoutError. Timeouts from
     underlying operations propagate when the run deadline has not expired.
     """
-    async def run(self, publish: PublisherService, execution_id: UUID, message: str) -> AgentResponse:
+    async def run(
+        self, publisher: PublisherService, execution_id: UUID, message: str,
+    ) -> AgentResponse:
 
         # Create fresh state and retain the original request for each model invocation.
         state = AgentState(
+            execution=ExecutionState(execution_id=execution_id),
             research=ResearchState(
                 request_message=message
             )
@@ -128,7 +133,7 @@ class Agent:
 
         try:
             async with timeout:
-                response = await self._execute_loop(state)
+                response = await self._execute_loop(state, publisher)
 
         except TimeoutError as exc:
 
@@ -197,7 +202,7 @@ class Agent:
     a tool-call, token, or iteration limit ends tool-enabled execution.
     Raise if a model response fails or the remaining budget blocks synthesis.
     """
-    async def _execute_loop(self, state: AgentState) -> LLMResponse:
+    async def _execute_loop(self, state: AgentState, publisher: PublisherService) -> LLMResponse:
 
         # Reserve one model invocation for final synthesis.
         execution_limit = self.agent_config.max_iterations - 1
@@ -223,9 +228,7 @@ class Agent:
             remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
 
             # Estimate the output budget after reserving tokens for synthesis.
-            available_output_tokens = self._calculate_invocation_budget(
-                context, tools, remaining_budget,
-            )
+            available_output_tokens = self._calculate_invocation_budget(context, tools, remaining_budget)
 
             # Use synthesis when the tool-enabled invocation cannot meet the output minimum.
             if available_output_tokens < self.agent_config.min_output_tokens:
@@ -243,6 +246,8 @@ class Agent:
 
             state.execution.iteration = iteration
 
+            await publisher.publish_iteration_started(state.execution)
+
             self.logger.info("Starting Iteration number %d", state.execution.iteration)
 
             # Build the request
@@ -253,8 +258,17 @@ class Agent:
                 max_output_tokens=available_output_tokens,
             )
 
-            # Call the AI Client with the request
+            # Use the same operation ID and sequence for the model call's start and outcome.
+            step_id = uuid4()
+            sequence = state.execution.next_sequence()
+            started_at = datetime.now(UTC)
+
+            await publisher.publish_llm_started(state.execution, step_id, sequence)
+
+            started_at = datetime.now(UTC)
             response = await self.llm_client.generate(request)
+
+            await publisher.publish_llm_completed(state.execution, step_id, sequence, started_at, response)
 
             state.execution.execution_times.llm_execution_time += response.execution_time
 
@@ -266,10 +280,7 @@ class Agent:
 
             # Synthesize from the existing context if the model hits its output token limit.
             if response.status != "completed":
-                if (
-                    response.status == "incomplete"
-                    and response.incomplete_reason == "max_output_tokens"
-                ):
+                if (response.status == "incomplete" and response.incomplete_reason == "max_output_tokens"):
                     self.logger.warning(
                         "LLM response reached its output token limit | iteration=%d",
                         state.execution.iteration,
@@ -384,22 +395,10 @@ class Agent:
             )
 
             # Compress older research when another tool-enabled invocation remains.
-            if (
-                iteration < execution_limit
-                and state.research.unsummarized_items
-                and self.execution_policy.should_summary_context(
-                    state.execution, unsummarized_tokens,
-                )
-            ):
-                next_context = self._build_research_context(
-                    state.research,
-                    repetition_detected,
-                    iteration + 1 == execution_limit,
-                    after_compression=True,
-                )
-                remaining_budget = self.execution_policy.get_remaining_execution_budget(
-                    state.execution
-                )
+            if (iteration < execution_limit and state.research.unsummarized_items and self.execution_policy.should_summary_context(state.execution, unsummarized_tokens)):
+
+                next_context = self._build_research_context(state.research, repetition_detected, iteration + 1 == execution_limit,after_compression=True)
+                remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
                 await self._trigger_summarization(state, next_context, tools, remaining_budget)
 
 

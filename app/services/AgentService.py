@@ -7,7 +7,7 @@ from app.agents.Agent import Agent
 from app.config.ModelConfig import ModelConfig
 from app.dto.agents.AgentRequest import AgentRequest
 from app.dto.agents.AgentResponse import AgentResponse
-from app.dto.events.ExecutionEvent import DoneEvent, ExecutionEvent, MetadataEvent
+from app.dto.events.ExecutionEvent import DoneEvent, ExecutionEvent
 from app.enums.AgentStatus import AgentStatus
 from app.enums.ExecutionStatus import ExecutionStatus
 from app.infraestructure.PublisherService import PublisherService
@@ -51,15 +51,17 @@ class AgentService:
             session_id, request.message, self.config.model,
         )
 
-        # Send the execution identifiers first.
-        yield self._create_metadata_event(session_id, execution_id)
-
         # Each execution owns its event queue and closes it when the agent stops.
         publisher = PublisherService()
 
+        # Send the execution identifiers first.
+        await publisher.publish_metadata_event(session_id, execution_id)
+
         async def run_agent() -> AgentResponse:
             try:
-                return await self.agent.run(message=request.message, execution_id=execution_id ,publish=publisher)
+                return await self.agent.run(
+                    message=request.message, execution_id=execution_id, publisher=publisher,
+                )
             finally:
                 await publisher.close()
 
@@ -99,14 +101,3 @@ class AgentService:
         )
 
         return session.id
-
-    """
-    Identify the session and execution associated with the stream.
-    """
-    @staticmethod
-    def _create_metadata_event(session_id: UUID, execution_id: UUID) -> MetadataEvent:
-
-        return MetadataEvent(
-            session_id=session_id,
-            execution_id=execution_id,
-        )

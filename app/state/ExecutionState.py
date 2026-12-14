@@ -1,3 +1,5 @@
+from uuid import UUID, uuid4
+
 from pydantic import BaseModel, Field
 
 from app.dto.metrics.TimeDistribution import TimeDistribution
@@ -11,6 +13,8 @@ from app.enums.AgentTerminationReason import AgentTerminationReason
 Keep the execution state for an agent run.
 
 - iteration: Number of research and synthesis calls. Starts at zero.
+- execution_id: Identifier for the execution, supplied by the service for persisted runs.
+- step_sequence: Last assigned operation sequence within this execution.
 - context_compressions: Number of summary invocations attempted during the run.
 - usage: Running token totals, or None until a response reports usage.
 - tool_calls_count: Number of tool calls executed in this run.
@@ -26,6 +30,9 @@ class ExecutionState(BaseModel):
     usage: TokenUsage | None = None
     tool_calls_count: int = 0
     context_compressions: int = 0
+
+    execution_id: UUID = Field(default_factory=uuid4)
+    step_sequence: int = 0
 
     status: AgentStatus = AgentStatus.EXECUTION
     termination_reason: AgentTerminationReason | None = None
@@ -92,3 +99,10 @@ class ExecutionState(BaseModel):
         self.execution_times.calculate_overhead(
             total_time
         )
+
+    """
+    Assign the next execution-wide sequence when an operation starts.
+    """
+    def next_sequence(self) -> int:
+        self.step_sequence += 1
+        return self.step_sequence

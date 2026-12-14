@@ -18,6 +18,8 @@ Timestamp a domain event independently of its eventual transport.
 """
 class Event(BaseModel):
 
+    execution_id: UUID
+
     timestamp: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -41,8 +43,7 @@ class OperationEvent(Event):
 
     iteration: NonNegativeInt
     sequence: NonNegativeInt
-    operation_id: str
-
+    step_id: UUID
 
 """
 Carry operation timing once per finished operation for step collection.
@@ -87,6 +88,7 @@ class ToolStartedEvent(OperationEvent):
 
     type: Literal[ExecutionEventType.TOOL_STARTED] = ExecutionEventType.TOOL_STARTED
     tool_name: str
+    tool_call_id: str
 
 
 class ToolCompletedEvent(FinishedOperationEvent):
@@ -95,6 +97,7 @@ class ToolCompletedEvent(FinishedOperationEvent):
     step_type: Literal[ExecutionStepType.TOOL_EXECUTION] = ExecutionStepType.TOOL_EXECUTION
     status: Literal[ExecutionStepStatus.COMPLETED] = ExecutionStepStatus.COMPLETED
     tool_name: str
+    tool_call_id: str
 
 
 class ToolErrorEvent(FinishedOperationEvent):
@@ -103,6 +106,7 @@ class ToolErrorEvent(FinishedOperationEvent):
     step_type: Literal[ExecutionStepType.TOOL_EXECUTION] = ExecutionStepType.TOOL_EXECUTION
     status: Literal[ExecutionStepStatus.FAILED] = ExecutionStepStatus.FAILED
     tool_name: str
+    tool_call_id: str
     error_code: Literal["invalid_parameters", "execution_failed"]
 
 
