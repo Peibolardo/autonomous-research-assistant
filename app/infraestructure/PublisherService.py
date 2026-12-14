@@ -20,9 +20,9 @@ from app.dto.events.ExecutionEvent import (
 )
 from app.dto.events.OperationContext import OperationContext
 from app.dto.llms.LLMResponse import LLMResponse
+from app.dto.metrics.TokenUsage import TokenUsage
 from app.dto.persistence.ArtifactDTO import ArtifactDTO
 from app.dto.tools.ToolCall import ToolCall
-from app.dto.tools.ToolResult import ToolResult
 from app.enums.ExecutionStepType import ExecutionStepType
 from app.state.ExecutionState import ExecutionState
 
@@ -107,17 +107,20 @@ class PublisherService:
         )
 
     """
-    Publish the model response outcome with its start time, duration, and reported usage.
+    Publish the model response outcome after checking its status and any caller constraints.
     """
-    async def publish_llm_completed(
+    async def publish_llm_outcome(
         self,
         operation_context: OperationContext,
         started_at: datetime,
         response: LLMResponse,
         step_type: ModelStepType = ExecutionStepType.LLM_INVOCATION,
+        *,
+        valid_response: bool = True,
     ) -> None:
 
-        if response.status == "completed":
+        if response.status == "completed" and valid_response:
+
             await self.publish(
                 LLMCompletedEvent(
                     execution_id=operation_context.execution_id,
@@ -130,23 +133,25 @@ class PublisherService:
                     token_usage=response.usage,
                 )
             )
+
         else:
-            await self.publish(
-                LLMErrorEvent(
-                    execution_id=operation_context.execution_id,
-                    iteration=operation_context.iteration,
-                    step_id=operation_context.step_id,
-                    step_type=step_type,
-                    sequence=operation_context.sequence,
-                    started_at=started_at,
-                    execution_time=response.execution_time,
-                    token_usage=response.usage,
-                    error_code=(
-                        "incomplete" if response.status == "incomplete" else "invalid_response"
-                    ),
-                )
+
+            await self.publish_llm_error(
+                operation_context,
+                started_at,
+                response.execution_time,
+                error_code=(
+                    "incomplete"
+                    if response.status == "incomplete"
+                    else "invalid_response"
+                ),
+                step_type=step_type,
+                token_usage=response.usage,
             )
 
+    """
+    Publish the start of a tool call with its provider call ID.
+    """
     async def publish_tool_started(
             self,
             context: OperationContext,
@@ -164,12 +169,15 @@ class PublisherService:
                 )
             )
 
+    """
+    Publish a successful tool outcome and its elapsed time.
+    """
     async def publish_tool_completed(
         self,
         context: OperationContext,
         started_at: datetime,
         tool_call: ToolCall,
-        result: ToolResult,
+        execution_time: float,
     ) -> None:
 
         await self.publish(
@@ -179,12 +187,15 @@ class PublisherService:
                 step_id=context.step_id,
                 sequence=context.sequence,
                 started_at=started_at,
-                execution_time=result.execution_time,
+                execution_time=execution_time,
                 tool_name=tool_call.name,
                 tool_call_id=tool_call.call_id,
             )
         )
 
+    """
+    Publish a failed tool outcome with a public error code.
+    """
     async def publish_tool_error(
         self,
         context: OperationContext,
@@ -211,6 +222,9 @@ class PublisherService:
             )
     )
 
+    """
+    Publish an accepted compression with the token reduction it achieved.
+    """
     async def publish_context_compressed(
         self,
         context: OperationContext,
@@ -232,19 +246,55 @@ class PublisherService:
             )
         )
 
+    """
+    Link the generated file metadata to the tool operation that produced it.
+    """
     async def publish_artifact_created(
         self,
-        state: ExecutionState,
-        step_id: UUID,
+        context: OperationContext,
         artifact: ArtifactDTO,
     ) -> None:
 
         await self.publish(
             ArtifactCreatedEvent(
-                execution_id=state.execution_id,
-                iteration=state.iteration,
-                step_id=step_id,
+                execution_id=context.execution_id,
+                iteration=context.iteration,
+                operation_id=str(context.step_id),
                 artifact=artifact,
+            )
+        )
+
+    """
+    Publish a model operation failure with a public error code and any reported usage.
+    """
+    async def publish_llm_error(
+        self,
+        operation_context: OperationContext,
+        started_at: datetime,
+        execution_time: float,
+        error_code: Literal[
+            "connection",
+            "rate_limit",
+            "provider",
+            "incomplete",
+            "invalid_response",
+            "compression_not_applied",
+        ],
+        step_type: ModelStepType = ExecutionStepType.LLM_INVOCATION,
+        token_usage: TokenUsage | None = None,
+    ) -> None:
+
+        await self.publish(
+            LLMErrorEvent(
+                execution_id=operation_context.execution_id,
+                iteration=operation_context.iteration,
+                step_id=operation_context.step_id,
+                sequence=operation_context.sequence,
+                step_type=step_type,
+                started_at=started_at,
+                execution_time=execution_time,
+                error_code=error_code,
+                token_usage=token_usage,
             )
         )
     

@@ -7,10 +7,18 @@ from app.agents.Agent import Agent
 from app.config.ModelConfig import ModelConfig
 from app.dto.agents.AgentRequest import AgentRequest
 from app.dto.agents.AgentResponse import AgentResponse
-from app.dto.events.ExecutionEvent import DoneEvent, ExecutionEvent
+from app.dto.events.ExecutionEvent import (
+    ArtifactCreatedEvent,
+    DoneEvent,
+    ExecutionEvent,
+    FinishedOperationEvent,
+)
+from app.dto.persistence.ArtifactDTO import ArtifactDTO
+from app.dto.persistence.ExecutionStepDTO import ExecutionStepDTO
 from app.enums.AgentStatus import AgentStatus
 from app.enums.ExecutionStatus import ExecutionStatus
 from app.infraestructure.PublisherService import PublisherService
+from app.mappers.PersistenceMappers import PersistenceMappers
 from app.services.AgentExecutionService import AgentExecutionService
 from app.services.SessionService import SessionService
 
@@ -51,6 +59,9 @@ class AgentService:
             session_id, request.message, self.config.model,
         )
 
+        steps: list[ExecutionStepDTO] = []
+        artifacts: list[ArtifactDTO] = []
+
         # Each execution owns its event queue and closes it when the agent stops.
         publisher = PublisherService()
 
@@ -59,9 +70,7 @@ class AgentService:
 
         async def run_agent() -> AgentResponse:
             try:
-                return await self.agent.run(
-                    message=request.message, execution_id=execution_id, publisher=publisher,
-                )
+                return await self.agent.run(message=request.message, execution_id=execution_id, publisher=publisher)
             finally:
                 await publisher.close()
 
@@ -69,6 +78,13 @@ class AgentService:
 
         try:
             async for event in publisher.subscribe():
+
+                if isinstance(event, FinishedOperationEvent):
+                    steps.append(PersistenceMappers.from_step_event(event))
+
+                elif isinstance(event, ArtifactCreatedEvent):
+                    artifacts.append(event.artifact)
+
                 yield event
 
             response = await agent_task

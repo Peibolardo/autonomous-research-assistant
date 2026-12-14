@@ -1,12 +1,18 @@
 import asyncio
 from datetime import UTC, datetime
 from itertools import groupby
+from time import perf_counter
 
 from app.dto.events.OperationContext import OperationContext
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolNotFoundError
 from app.infraestructure.PublisherService import PublisherService
+from app.mappers.PersistenceMappers import PersistenceMappers
+from app.tools.implementations.document_generator.DocumentGeneratorResult import (
+    DocumentGeneratorResult,
+)
+from app.tools.implementations.document_generator.DocumentGeneratorTool import DocumentGeneratorTool
 from app.tools.ToolExecutor import ToolExecutor
 
 """
@@ -97,6 +103,9 @@ class ToolBatchExecutor:
             return await self._execute_tool(tool_call, context, publisher)
 
 
+    """
+    Run one tool and publish its start and outcome using the same operation context.
+    """
     async def _execute_tool(
         self,
         tool_call: ToolCall,
@@ -108,14 +117,47 @@ class ToolBatchExecutor:
 
         await publisher.publish_tool_started(context, tool_call)
 
+        start_time = perf_counter()
         result = await self.tool_executor.execute_tool(tool_call)
+        execution_time = result.execution_time
+        if execution_time is None:
+            execution_time = perf_counter() - start_time
 
         if result.success:
 
-            await publisher.publish_tool_completed(context, started_at, tool_call, result)
+            await publisher.publish_tool_completed(context, started_at, tool_call, execution_time)
+
+            await self._publish_generated_artifact(tool_call, result, context, publisher)
 
         else:
-            await publisher.publish_tool_error(context, started_at, tool_call, result.execution_time, "execution_failed")
+            await publisher.publish_tool_error(
+                context, started_at, tool_call, execution_time, "execution_failed",
+            )
 
         return result
+
+    """
+    Publish storage metadata after successful document generation.
+    """
+    async def _publish_generated_artifact(
+        self,
+        tool_call: ToolCall,
+        result: ToolResult,
+        context: OperationContext,
+        publisher: PublisherService,
+    ) -> None:
+
+        if not result.success or result.output is None:
+            return
+
+        if tool_call.name != DocumentGeneratorTool.name:
+            return
+
+        document = DocumentGeneratorResult.model_validate_json(
+            result.output
+        )
+
+        artifact = PersistenceMappers.from_document_result(document)
+
+        await publisher.publish_artifact_created(context, artifact)
 

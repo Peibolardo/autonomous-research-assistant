@@ -4,7 +4,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
-from typing import cast
+from typing import Literal, cast
 from uuid import UUID
 
 from openai.types.responses import FunctionToolParam, ResponseInputParam
@@ -20,6 +20,7 @@ from app.dto.tools.ToolBatch import ToolBatch
 from app.dto.tools.ToolCall import ToolCall
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
+from app.enums.ExecutionStepType import ExecutionStepType
 from app.enums.ToolExecutionStatus import ToolExecutionStatus
 from app.exceptions.custom_exceptions.AgentExceptions import (
     AgentExecutionError,
@@ -242,6 +243,7 @@ class Agent:
                 return await self._synthesize(
                     state,
                     AgentTerminationReason.TOKEN_LIMIT,
+                    publisher,
                 )
 
             state.execution.iteration = iteration
@@ -263,12 +265,27 @@ class Agent:
             operation_context = state.execution.create_operation_context()
 
             started_at = datetime.now(UTC)
+            start_time = perf_counter()
 
-            await publisher.publish_llm_started(state.execution, operation_context)
+            await publisher.publish_llm_started(operation_context)
 
-            response = await self.llm_client.generate(request)
+            try:
 
-            await publisher.publish_llm_completed(state.execution, operation_context, started_at, response)
+                response = await self.llm_client.generate(request)
+
+            except (
+                LLMConnectionError,
+                LLMRateLimitError,
+                LLMProviderError,
+            ) as exc:
+
+                # Publish a public error code before propagating the provider failure.
+                await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc))
+                raise
+
+
+            # Publish the outcome before using the response to advance the run.
+            await publisher.publish_llm_outcome(operation_context, started_at, response)
 
             state.execution.execution_times.llm_execution_time += response.execution_time
 
@@ -286,7 +303,7 @@ class Agent:
                         state.execution.iteration,
                     )
 
-                    return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT)
+                    return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT, publisher)
 
                 self.logger.error(
                     "LLM response incomplete or failed | status=%s | reason=%s",
@@ -307,7 +324,7 @@ class Agent:
 
             # Switch to synthesis when the run reaches the reserved token threshold.
             if self.execution_policy.has_reached_synthesis_threshold(state.execution):
-                return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT)
+                return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT, publisher)
 
             # Creates the tool batch and separate between executed and rejected based on repetition
             batch = self._prepare_tool_batch(state.execution, response.tool_calls)
@@ -317,6 +334,7 @@ class Agent:
                 return await self._synthesize(
                     state,
                     AgentTerminationReason.TOOL_CALL_LIMIT,
+                    publisher,
                 )
 
             # Record model output before appending the matching tool results.
@@ -365,22 +383,15 @@ class Agent:
                 result = results_by_call_id[tool_call.call_id]
 
                 if tool_call.call_id in batch.rejected_results:
-
                     status = ToolExecutionStatus.REJECTED
 
                 elif result.success:
-
                     status = ToolExecutionStatus.COMPLETED
 
                 else:
-
                     status = ToolExecutionStatus.FAILED
 
-                metric = ToolMappers.map_tool_metrics(
-                    result=result,
-                    iteration=state.execution.iteration,
-                    status=status,
-                )
+                metric = ToolMappers.map_tool_metrics(result=result, iteration=state.execution.iteration,status=status)
 
                 state.execution.register_tool_execution(metric)
 
@@ -390,20 +401,16 @@ class Agent:
             repetition_detected = batch.repetition_detected
 
             # Store the completed iteration before checking the active context size.
-            state.research.register_iteration(
-                iteration_items, self.agent_config.recent_iterations_to_preserve,
-            )
+            state.research.register_iteration(iteration_items, self.agent_config.recent_iterations_to_preserve)
 
-            unsummarized_tokens = self.token_estimator.estimate_input_items_tokens(
-                state.research.get_unsummarized_items()
-            )
+            unsummarized_tokens = self.token_estimator.estimate_input_items_tokens(state.research.get_unsummarized_items())
 
             # Compress older research when another tool-enabled invocation remains.
             if (iteration < execution_limit and state.research.unsummarized_items and self.execution_policy.should_summary_context(state.execution, unsummarized_tokens)):
 
                 next_context = self._build_research_context(state.research, repetition_detected, iteration + 1 == execution_limit,after_compression=True)
                 remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
-                await self._trigger_summarization(state, next_context, tools, remaining_budget)
+                await self._trigger_summarization(state, next_context, tools, remaining_budget, publisher)
 
 
         self.logger.warning("Agent reached its iteration limit of %d", execution_limit)
@@ -411,6 +418,7 @@ class Agent:
         return await self._synthesize(
                 state,
                 AgentTerminationReason.ITERATION_LIMIT,
+                publisher,
             )
 
 
@@ -423,6 +431,7 @@ class Agent:
         self,
         state: AgentState,
         reason: AgentTerminationReason,
+        publisher: PublisherService,
     ) -> LLMResponse:
 
         # Validate that synthesis is still possible.
@@ -448,14 +457,11 @@ class Agent:
         # Estimate the output budget for the synthesis context.
         available_output_tokens = self._calculate_invocation_budget(context, [], remaining_budget)
 
+        # Try recovery compression only when synthesis cannot fit its minimum output.
         if available_output_tokens < self.agent_config.min_output_tokens:
 
             # Recovery uses the synthesis budget and can run below the preventive threshold.
-            if (
-                state.research.unsummarized_items
-                and state.execution.context_compressions
-                < self.agent_config.max_context_compressions
-            ):
+            if (state.research.unsummarized_items and state.execution.context_compressions < self.agent_config.max_context_compressions):
 
                 next_context = state.research.build_context(after_compression=True)
 
@@ -467,7 +473,7 @@ class Agent:
                     ),
                 })
 
-                await self._trigger_summarization(state, next_context, [], remaining_budget)
+                await self._trigger_summarization(state, next_context, [], remaining_budget, publisher)
 
                 # Rebuild the actual context after compression.
                 context = state.research.build_context()
@@ -500,6 +506,8 @@ class Agent:
         state.execution.termination_reason = reason
         state.execution.iteration += 1
 
+        await publisher.publish_iteration_started(state.execution)
+
         self.logger.info(
             "Starting synthesis | iteration=%d | reason=%s", state.execution.iteration, reason
         )
@@ -511,7 +519,28 @@ class Agent:
             max_output_tokens=available_output_tokens,
         )
 
-        response = await self.llm_client.generate(request)
+        # Correlate synthesis start and outcome using one operation context.
+        operation_context = state.execution.create_operation_context()
+
+        started_at = datetime.now(UTC)
+        start_time = perf_counter()
+
+        await publisher.publish_llm_started(operation_context, step_type=ExecutionStepType.SYNTHESIS,)
+
+        try:
+
+            response = await self.llm_client.generate(request)
+
+        except (
+            LLMConnectionError,
+            LLMRateLimitError,
+            LLMProviderError,
+        ) as exc:
+
+            await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc), step_type=ExecutionStepType.SYNTHESIS)
+            raise
+
+        await publisher.publish_llm_outcome(operation_context, started_at, response, step_type=ExecutionStepType.SYNTHESIS, valid_response= not response.tool_calls)
 
         state.execution.execution_times.llm_execution_time += (
             response.execution_time
@@ -623,6 +652,7 @@ class Agent:
         next_context: ResponseInputParam,
         tools: list[FunctionToolParam],
         remaining_budget: int,
+        publisher: PublisherService
     ) -> None:
 
         # The placeholder includes the summary prefix. Reserve space for its generated text.
@@ -645,17 +675,14 @@ class Agent:
             self.logger.warning("Insufficient capacity for follow-up after compression | available_output=%d", next_available_output_tokens)
             return
 
-        next_invocation_cost = (
-            next_input_tokens + self.agent_config.input_safety_margin + min_output_tokens
-        )
+        # Reserve the follow-up invocation before budgeting the compression call.
+        next_invocation_cost =  next_input_tokens + self.agent_config.input_safety_margin + min_output_tokens
 
         compression_budget = remaining_budget - next_invocation_cost
 
         context_to_summarize = self.summary_service.build_context(state.research)
 
-        available_output_tokens = self._calculate_invocation_budget(
-            context_to_summarize, [], compression_budget, self.summary_service.SUMMARY_PROMPT,
-        )
+        available_output_tokens = self._calculate_invocation_budget(context_to_summarize, [], compression_budget, self.summary_service.SUMMARY_PROMPT)
 
         available_output_tokens = min(
             available_output_tokens,
@@ -671,6 +698,15 @@ class Agent:
         state.execution.context_compressions += 1
 
         try:
+
+            # Use one operation context for the compression attempt.
+            operation_context = state.execution.create_operation_context()
+
+            started_at = datetime.now(UTC)
+            start_time = perf_counter()
+
+            await publisher.publish_llm_started(operation_context, step_type=ExecutionStepType.CONTEXT_COMPRESSION)
+
             response = await self.summary_service.summarize(context_to_summarize, available_output_tokens)
 
         except (
@@ -679,12 +715,8 @@ class Agent:
             LLMProviderError,
         ) as exc:
 
-            self.logger.warning(
-                "Context compression failed | error=%s | "
-                "Preserving original research context.",
-                type(exc).__name__,
-            )
-
+            await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc), step_type=ExecutionStepType.CONTEXT_COMPRESSION)
+            self.logger.warning("Context compression failed | error=%s | ""Preserving original research context.", type(exc).__name__)
             return
 
         state.execution.execution_times.llm_execution_time += (response.execution_time)
@@ -697,6 +729,8 @@ class Agent:
         summary = response.output_text
         if response.status != "completed" or not summary.strip() or response.tool_calls:
 
+            # Report the rejected response while preserving the original context.
+            await publisher.publish_llm_outcome(operation_context, started_at, response, step_type=ExecutionStepType.CONTEXT_COMPRESSION, valid_response=False)
             self.logger.warning("Context compression failed. Preserving original context.")
             return
 
@@ -710,10 +744,22 @@ class Agent:
 
         if compressed_context_tokens >= previous_context_tokens:
 
+
+            await publisher.publish_llm_error(operation_context, started_at, response.execution_time, error_code="compression_not_applied", step_type=ExecutionStepType.CONTEXT_COMPRESSION, token_usage=response.usage,)
             self.logger.warning("Context compression did not reduce context size.")
             return
 
         state.research.update_summary(summary)
+
+        # Report how many tokens the accepted summary removed from the active context.
+        await publisher.publish_context_compressed(
+            operation_context,
+            started_at,
+            response,
+            reduced_context_tokens=(
+                previous_context_tokens - compressed_context_tokens
+            ),
+        )
 
         self.logger.info(
             "Context compressed | previous_tokens=%d | "
@@ -722,3 +768,19 @@ class Agent:
             compressed_context_tokens,
             previous_context_tokens - compressed_context_tokens,
         )
+
+    """
+    Map provider exceptions to public event codes without exposing exception details.
+    """
+    @staticmethod
+    def _get_llm_error_code(
+        exc: Exception,
+    ) -> Literal["connection", "rate_limit", "provider"]:
+
+        if isinstance(exc, LLMConnectionError):
+            return "connection"
+
+        if isinstance(exc, LLMRateLimitError):
+            return "rate_limit"
+
+        return "provider"

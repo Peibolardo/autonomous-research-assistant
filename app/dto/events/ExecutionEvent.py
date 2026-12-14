@@ -80,7 +80,10 @@ class LLMErrorEvent(FinishedOperationEvent):
     type: Literal[ExecutionEventType.LLM_ERROR] = ExecutionEventType.LLM_ERROR
     step_type: ModelStepType = ExecutionStepType.LLM_INVOCATION
     status: Literal[ExecutionStepStatus.FAILED] = ExecutionStepStatus.FAILED
-    error_code: Literal["connection", "rate_limit", "provider", "incomplete", "invalid_response"]
+    error_code: Literal[
+        "connection", "rate_limit", "provider", "incomplete",
+        "invalid_response", "compression_not_applied",
+    ]
     token_usage: TokenUsage | None = None
 
 
@@ -124,6 +127,9 @@ class ContextCompressedEvent(FinishedOperationEvent):
     reduced_context_tokens: NonNegativeInt
 
 
+"""
+Describe a stored artifact and identify the tool operation that produced it.
+"""
 class ArtifactCreatedEvent(Event):
 
     type: Literal[ExecutionEventType.ARTIFACT_CREATED] = ExecutionEventType.ARTIFACT_CREATED

@@ -1,6 +1,13 @@
 from uuid import UUID
 
 from app.dto.agents.AgentResponse import AgentResponse
+from app.dto.events.ExecutionEvent import (
+    ContextCompressedEvent,
+    FinishedOperationEvent,
+    LLMErrorEvent,
+    ToolCompletedEvent,
+    ToolErrorEvent,
+)
 from app.dto.metrics.TimeDistribution import TimeDistribution
 from app.dto.metrics.TokenUsage import TokenUsage
 from app.dto.metrics.ToolExecutionCount import ToolExecutionCount
@@ -14,6 +21,9 @@ from app.models.AgentExecution import AgentExecution
 from app.models.Artifact import Artifact
 from app.models.ExecutionStep import ExecutionStep
 from app.models.Session import Session
+from app.tools.implementations.document_generator.DocumentGeneratorResult import (
+    DocumentGeneratorResult,
+)
 
 """
 Map persistence entities and transport-independent DTOs without loading relationships.
@@ -90,7 +100,9 @@ class PersistenceMappers:
     """
     @staticmethod
     def to_step(execution_id: UUID, step: ExecutionStepDTO) -> ExecutionStep:
+
         return ExecutionStep(
+            id=step.step_id,
             execution_id=execution_id,
             iteration=step.iteration,
             sequence=step.sequence,
@@ -102,6 +114,34 @@ class PersistenceMappers:
             execution_time=step.execution_time,
             started_at=step.started_at,
         )
+
+    """
+    Map a finished event to the step collected for persistence.
+    """
+    @staticmethod
+    def from_step_event(event: FinishedOperationEvent) -> ExecutionStepDTO:
+
+        data = event.model_dump()
+
+        input_data = {}
+        output_data = {}
+
+        if isinstance(event, (ToolCompletedEvent, ToolErrorEvent)):
+            input_data = {
+                "tool_name": event.tool_name,
+                "tool_call_id": event.tool_call_id,
+            }
+
+        if isinstance(event, (LLMErrorEvent, ToolErrorEvent)):
+            output_data["error_code"] = event.error_code
+
+        if isinstance(event, ContextCompressedEvent):
+            output_data["reduced_context_tokens"] = event.reduced_context_tokens
+
+        data["input_data"] = input_data or None
+        data["output_data"] = output_data or None
+
+        return ExecutionStepDTO.model_validate(data)
 
     """
     Return the recorded step fields for execution history.
@@ -123,3 +163,17 @@ class PersistenceMappers:
     @staticmethod
     def to_artifact_dto(artifact: Artifact) -> ArtifactDTO:
         return ArtifactDTO.model_validate(artifact, from_attributes=True)
+
+    """
+    Map a generated Markdown document to its relative artifact reference.
+    """
+    @staticmethod
+    def from_document_result(
+        document: DocumentGeneratorResult,
+    ) -> ArtifactDTO:
+
+        return ArtifactDTO(
+            filename=document.filename,
+            file_path=document.filename,
+            artifact_type="markdown",
+        )
