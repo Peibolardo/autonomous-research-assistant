@@ -1,4 +1,5 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 
 from app.dto.events.ExecutionEvent import ExecutionEvent
 
@@ -18,10 +19,13 @@ class SerializeService:
         )
 
     """
-    Serialize each incoming event as it arrives.
+    Serialize events and close the execution generator when the response ends.
     """
     @staticmethod
-    async def serialize_stream(events: AsyncIterator[ExecutionEvent]) -> AsyncIterator[str]:
+    async def serialize_stream(
+        events: AsyncGenerator[ExecutionEvent, None],
+    ) -> AsyncGenerator[str, None]:
 
-        async for event in events:
-            yield SerializeService.serialize_event(event)
+        async with aclosing(events):
+            async for event in events:
+                yield SerializeService.serialize_event(event)

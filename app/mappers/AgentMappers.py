@@ -11,7 +11,9 @@ class AgentMappers:
     Combine the final model response with the run's usage, tool outcomes, and timing.
     """
     @staticmethod
-    def build_agent_response(response: LLMResponse,state: ExecutionState) -> AgentResponse:
+    def build_agent_response(
+        response: LLMResponse, state: ExecutionState, research_summary: str | None = None,
+    ) -> AgentResponse:
 
         return AgentResponse(
             id=response.id,
@@ -25,6 +27,9 @@ class AgentMappers:
             content=response.output_text,
             usage=state.usage,
             iterations=state.iteration,
+            context_compressions=state.context_compressions,
+            tool_calls_count=state.tool_calls_count,
+            research_summary=research_summary,
 
             tool_execution_count=state.tool_execution_count,
 

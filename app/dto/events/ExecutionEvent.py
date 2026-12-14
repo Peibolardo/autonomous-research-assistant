@@ -155,6 +155,7 @@ class ErrorEvent(Event):
     execution_id: UUID
     status: Literal[ExecutionStatus.FAILED] = ExecutionStatus.FAILED
     termination_reason: AgentTerminationReason | None = None
+    error: str = "Agent execution failed."
 
 
 """

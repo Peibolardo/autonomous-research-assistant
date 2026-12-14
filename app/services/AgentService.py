@@ -1,7 +1,9 @@
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from uuid import UUID
+
+from anyio import CancelScope
 
 from app.agents.Agent import Agent
 from app.config.ModelConfig import ModelConfig
@@ -10,13 +12,25 @@ from app.dto.agents.AgentResponse import AgentResponse
 from app.dto.events.ExecutionEvent import (
     ArtifactCreatedEvent,
     DoneEvent,
+    ErrorEvent,
     ExecutionEvent,
     FinishedOperationEvent,
 )
 from app.dto.persistence.ArtifactDTO import ArtifactDTO
 from app.dto.persistence.ExecutionStepDTO import ExecutionStepDTO
 from app.enums.AgentStatus import AgentStatus
+from app.enums.AgentTerminationReason import AgentTerminationReason
 from app.enums.ExecutionStatus import ExecutionStatus
+from app.exceptions.custom_exceptions.AgentExceptions import (
+    AgentError,
+    AgentExecutionError,
+    AgentIterationLimitError,
+    AgentTimeoutError,
+    AgentTokenLimitError,
+    AgentToolCallLimitError,
+)
+from app.exceptions.custom_exceptions.LLMExceptions import LLMError
+from app.exceptions.custom_exceptions.PersistenceExceptions import ExecutionStateError
 from app.infraestructure.PublisherService import PublisherService
 from app.mappers.PersistenceMappers import PersistenceMappers
 from app.services.AgentExecutionService import AgentExecutionService
@@ -47,9 +61,9 @@ class AgentService:
 
 
     """
-    Start a persisted execution and yield its metadata before the agent events.
+    Stream events and commit the outcome before sending the terminal event.
     """
-    async def execute_session(self, request: AgentRequest) -> AsyncIterator[ExecutionEvent]:
+    async def execute_session(self, request: AgentRequest) -> AsyncGenerator[ExecutionEvent, None]:
 
         # Resolve the session before creating an execution.
         session_id = await self._resolve_session(request)
@@ -70,7 +84,9 @@ class AgentService:
 
         async def run_agent() -> AgentResponse:
             try:
-                return await self.agent.run(message=request.message, execution_id=execution_id, publisher=publisher)
+                return await self.agent.run(
+                    message=request.message, execution_id=execution_id, publisher=publisher,
+                )
             finally:
                 await publisher.close()
 
@@ -78,6 +94,7 @@ class AgentService:
 
         finalized = False
         termination_reason: AgentTerminationReason | None = None
+        terminal_event: DoneEvent | ErrorEvent
 
         try:
             async for event in publisher.subscribe():
@@ -92,63 +109,90 @@ class AgentService:
 
             response = await agent_task
 
-            if response.status in (AgentStatus.COMPLETED, AgentStatus.PARTIAL):
+            if response.status not in (AgentStatus.COMPLETED, AgentStatus.PARTIAL):
+                termination_reason = response.termination_reason
+                raise ExecutionStateError("Agent returned an unexpected terminal status.")
 
-                await self.execution_service.finalize_execution(
-                    execution_id=execution_id,
-                    response=response,
-                    steps=steps,
-                    artifacts=artifacts,
-                    context_compressions=response.context_compressions,
-                    tool_calls_count=response.tool_calls_count,
-                    research_summary=response.research_summary,
-                )
-
-                finalized = True
-
-                yield DoneEvent(
-                    execution_id=execution_id,
-                    status=(
-                        ExecutionStatus.COMPLETED
-                        if response.status is AgentStatus.COMPLETED
-                        else ExecutionStatus.PARTIAL
-                    ),
-                    response=response,
-                )
-
-        except asyncio.CancelledError:
-
-            termination_reason = AgentTerminationReason.CANCELLED
-
-            self.logger.info(
-                "Agent execution cancelled | execution_id=%s",
-                execution_id,
+            await self.execution_service.finalize_execution(
+                execution_id=execution_id,
+                response=response,
+                steps=steps,
+                artifacts=artifacts,
+                context_compressions=response.context_compressions,
+                tool_calls_count=response.tool_calls_count,
+                research_summary=response.research_summary,
             )
+
+            finalized = True
+
+            terminal_event = DoneEvent(
+                execution_id=execution_id,
+                status=(
+                    ExecutionStatus.COMPLETED
+                    if response.status is AgentStatus.COMPLETED
+                    else ExecutionStatus.PARTIAL
+                ),
+                response=response,
+            )
+
+        except (asyncio.CancelledError, GeneratorExit):
+            termination_reason = AgentTerminationReason.CANCELLED
             raise
 
         except Exception as exc:
-
-            raise
+            termination_reason = termination_reason or self._failure_reason(exc)
+            self.logger.exception("Agent stream failed | execution_id=%s", execution_id)
+            terminal_event = ErrorEvent(
+                execution_id=execution_id,
+                termination_reason=termination_reason,
+                error=(
+                    str(exc) if isinstance(exc, (AgentError, LLMError))
+                    else "Agent execution failed."
+                ),
+            )
 
         finally:
-            if not agent_task.done():
-                agent_task.cancel()
+            # Starlette cancels the request scope on disconnect. Let producer and DB cleanup finish.
+            with CancelScope(shield=True):
+                if not agent_task.done():
+                    agent_task.cancel()
 
-            await asyncio.gather(agent_task, return_exceptions=True)
+                await asyncio.gather(agent_task, return_exceptions=True)
 
-             # Persist an unsuccessful execution only if it was not finalized.
-            if not finalized:
+                if not finalized:
+                    try:
+                        await self.execution_service.fail_execution(
+                            execution_id=execution_id, termination_reason=termination_reason,
+                        )
+                    except ExecutionStateError:
+                        # The terminal transaction may already have committed during cancellation.
+                        pass
+                    except Exception:
+                        self.logger.exception(
+                            "Unable to persist failed execution | execution_id=%s",
+                            execution_id,
+                        )
 
-                try:
-                    await self.execution_service.fail_execution(execution_id=execution_id, termination_reason=termination_reason)
+        yield terminal_event
 
-                except Exception:
 
-                    self.logger.exception(
-                        "Unable to persist failed execution | execution_id=%s",
-                        execution_id,
-                    )
+    """
+    Classify known execution failures for persistence and the terminal stream event.
+    """
+    @staticmethod
+    def _failure_reason(exc: Exception) -> AgentTerminationReason | None:
+        if isinstance(exc, AgentTimeoutError):
+            return AgentTerminationReason.TIMEOUT
+        if isinstance(exc, AgentTokenLimitError):
+            return AgentTerminationReason.TOKEN_LIMIT
+        if isinstance(exc, AgentToolCallLimitError):
+            return AgentTerminationReason.TOOL_CALL_LIMIT
+        if isinstance(exc, AgentIterationLimitError):
+            return AgentTerminationReason.ITERATION_LIMIT
+        if isinstance(exc, (AgentExecutionError, LLMError)):
+            return AgentTerminationReason.LLM_FAILURE
 
+        return None
 
 
     """

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from openai import APIConnectionError, APITimeoutError, InternalServerError, RateLimitError
 from openai.types.responses import Response, ResponseFunctionToolCall
 from openai.types.responses.response import IncompleteDetails
+from stream_support import done_payload, error_payload, stream_events
 
 from app.exceptions.custom_exceptions.LLMExceptions import LLMError
 from app.infraestructure.TokenEstimator import TokenEstimator
@@ -16,7 +17,7 @@ provider_request = httpx2.Request("POST", "https://api.openai.com/v1/responses")
 
 
 @pytest.mark.parametrize(
-    ("error", "status_code", "message"),
+    ("error", "error_code", "message"),
     [
         (
             RateLimitError(
@@ -24,17 +25,17 @@ provider_request = httpx2.Request("POST", "https://api.openai.com/v1/responses")
                 response=httpx2.Response(429, request=provider_request),
                 body=None,
             ),
-            429,
+            "rate_limit",
             "LLM rate limit or quota exceeded",
         ),
         (
             APIConnectionError(request=provider_request),
-            503,
+            "connection",
             "Unable to connect to the LLM provider",
         ),
         (
             APITimeoutError(request=provider_request),
-            503,
+            "connection",
             "Unable to connect to the LLM provider",
         ),
         (
@@ -43,25 +44,30 @@ provider_request = httpx2.Request("POST", "https://api.openai.com/v1/responses")
                 response=httpx2.Response(500, request=provider_request),
                 body=None,
             ),
-            502,
+            "provider",
             "LLM provider request failed",
         ),
-        (LLMError("Unexpected LLM error"), 500, "Unexpected LLM error"),
+        (LLMError("Unexpected LLM error"), None, "Unexpected LLM error"),
     ],
 )
 def test_agent_returns_llm_error(
     agent_client: TestClient,
     create_response: AsyncMock,
     error: Exception,
-    status_code: int,
+    error_code: str | None,
     message: str,
 ) -> None:
     create_response.side_effect = error
 
     response = agent_client.post("/agent/run", json={"message": "Hello"})
 
-    assert response.status_code == status_code
-    assert response.json() == {"error": message}
+    terminal = error_payload(response)
+    assert terminal["error"] == message
+    assert terminal["termination_reason"] == "llm_failure"
+    failure_codes = [
+        item["error_code"] for item in stream_events(response) if item["type"] == "llm_error"
+    ]
+    assert failure_codes == ([error_code] if error_code else [])
     create_response.assert_awaited_once()
 
 
@@ -74,7 +80,7 @@ def test_agent_returns_llm_error(
         ("incomplete", "content_filter"),
     ],
 )
-def test_agent_returns_bad_gateway_for_unsuccessful_model_status(
+def test_agent_stream_reports_unsuccessful_model_status(
     agent_client: TestClient,
     create_response: AsyncMock,
     completed_response: Response,
@@ -100,8 +106,9 @@ def test_agent_returns_bad_gateway_for_unsuccessful_model_status(
 
     response = agent_client.post("/agent/run", json={"message": "Hello"})
 
-    assert response.status_code == 502
-    assert response.json() == {"error": f"LLM response status: {status}"}
+    terminal = error_payload(response)
+    assert terminal["error"] == f"LLM response status: {status}"
+    assert terminal["termination_reason"] == "llm_failure"
     assert f"status={status}" in caplog.text
     create_response.assert_awaited_once()
     execute_tool.assert_not_awaited()
@@ -150,14 +157,15 @@ def test_agent_handles_a_budget_that_blocks_tools(
 
     response = agent_client.post("/agent/run", json={"message": "Run two calculations."})
 
-    assert response.status_code == expected_status
     if expected_status == 200:
-        assert response.json()["status"] == "partial"
-        assert response.json()["termination_reason"] == "tool_call_limit"
+        assert done_payload(response)["status"] == "partial"
+        assert done_payload(response)["termination_reason"] == "tool_call_limit"
         assert create_response.await_count == 2
         assert create_response.await_args_list[-1].kwargs["tools"] == []
     else:
-        assert response.json() == {"error": error}
+        terminal = error_payload(response)
+        assert terminal["error"] == error
+        assert terminal["termination_reason"] == "token_limit"
         create_response.assert_awaited_once()
     execute_tool.assert_not_awaited()
 
@@ -179,8 +187,9 @@ def test_agent_returns_gateway_timeout_when_the_run_deadline_expires(
 
     response = agent_client.post("/agent/run", json={"message": "Hello"})
 
-    assert response.status_code == 504
-    assert response.json() == {"error": "Agent execution timed out."}
+    terminal = error_payload(response)
+    assert terminal["error"] == "Agent execution timed out."
+    assert terminal["termination_reason"] == "timeout"
     assert "Agent execution timed out at iteration 1" in caplog.text
     create_response.assert_awaited_once()
 
@@ -191,7 +200,8 @@ def test_underlying_timeout_is_not_reported_as_an_agent_deadline(
     timeout = TimeoutError("Underlying operation timed out")
     create_response.side_effect = timeout
 
-    with pytest.raises(TimeoutError) as error:
-        agent_client.post("/agent/run", json={"message": "Hello"})
+    response = agent_client.post("/agent/run", json={"message": "Hello"})
 
-    assert error.value is timeout
+    terminal = error_payload(response)
+    assert terminal["error"] == "Agent execution failed."
+    assert terminal["termination_reason"] is None

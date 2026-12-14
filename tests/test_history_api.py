@@ -214,3 +214,17 @@ def test_artifact_metadata_rejects_an_absolute_storage_reference(
         response = client.get(path)
         assert response.status_code == 404
         assert response.json() == {"error": "Artifact file not found."}
+
+
+
+@pytest.mark.parametrize("path", [
+    "/sessions/not-a-uuid/executions", "/executions/not-a-uuid/steps",
+    "/artifacts/not-a-uuid/download",
+])
+def test_history_rejects_invalid_uuid_before_querying(
+    history_client: tuple[TestClient, MagicMock, Artifact], path: str,
+) -> None:
+    client, db, _ = history_client
+    assert client.get(path).status_code == 422
+    db.get.assert_not_awaited()
+    db.scalars.assert_not_awaited()

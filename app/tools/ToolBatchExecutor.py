@@ -3,7 +3,10 @@ from datetime import UTC, datetime
 from itertools import groupby
 from time import perf_counter
 
+from pydantic import ValidationError
+
 from app.dto.events.OperationContext import OperationContext
+from app.dto.persistence.ArtifactDTO import ArtifactDTO
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolNotFoundError
@@ -79,7 +82,9 @@ class ToolBatchExecutor:
 
             else:
                 for call in calls:
-                    results.append(await self.tool_executor.execute_tool(call))
+                    results.append(
+                        await self._execute_tool(call, operation_contexts[call.call_id], publisher)
+                    )
 
         return results
 
@@ -125,9 +130,26 @@ class ToolBatchExecutor:
 
         if result.success:
 
-            await publisher.publish_tool_completed(context, started_at, tool_call, execution_time)
-
-            await self._publish_generated_artifact(tool_call, result, context, publisher)
+            # Validate document metadata before reporting a successful tool outcome.
+            try:
+                artifact = self._get_generated_artifact(tool_call, result)
+            except ValidationError:
+                result = ToolResult(
+                    call_id=result.call_id,
+                    name=result.name,
+                    success=False,
+                    error="Invalid document metadata.",
+                    execution_time=result.execution_time,
+                )
+                await publisher.publish_tool_error(
+                    context, started_at, tool_call, execution_time, "execution_failed",
+                )
+            else:
+                await publisher.publish_tool_completed(
+                    context, started_at, tool_call, execution_time,
+                )
+                if artifact is not None:
+                    await publisher.publish_artifact_created(context, artifact)
 
         else:
             await publisher.publish_tool_error(
@@ -137,27 +159,23 @@ class ToolBatchExecutor:
         return result
 
     """
-    Publish storage metadata after successful document generation.
+    Read artifact metadata returned by successful document generation.
     """
-    async def _publish_generated_artifact(
+    def _get_generated_artifact(
         self,
         tool_call: ToolCall,
         result: ToolResult,
-        context: OperationContext,
-        publisher: PublisherService,
-    ) -> None:
+    ) -> ArtifactDTO | None:
 
         if not result.success or result.output is None:
-            return
+            return None
 
         if tool_call.name != DocumentGeneratorTool.name:
-            return
+            return None
 
         document = DocumentGeneratorResult.model_validate_json(
             result.output
         )
 
-        artifact = PersistenceMappers.from_document_result(document)
-
-        await publisher.publish_artifact_created(context, artifact)
+        return PersistenceMappers.from_document_result(document)
 

@@ -38,6 +38,9 @@ class AgentResponse(BaseModel):
     content: str
     usage: TokenUsage | None
     iterations: int
+    context_compressions: int = 0
+    tool_calls_count: int = 0
+    research_summary: str | None = None
 
     tool_execution_count: ToolExecutionCount
 

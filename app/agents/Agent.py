@@ -192,7 +192,10 @@ class Agent:
             state.execution.execution_times.overhead_execution_time,
         )
 
-        return AgentMappers.build_agent_response(response=response, state=state.execution)
+        return AgentMappers.build_agent_response(
+            response=response, state=state.execution,
+            research_summary=state.research.summary or None,
+        )
 
 
     """
