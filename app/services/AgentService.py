@@ -88,7 +88,19 @@ class AgentService:
                 yield event
 
             response = await agent_task
+
             if response.status in (AgentStatus.COMPLETED, AgentStatus.PARTIAL):
+
+                await self.execution_service.finalize_execution(
+                    execution_id=execution_id,
+                    response=response,
+                    steps=steps,
+                    artifacts=artifacts,
+                    context_compressions=response.context_compressions,
+                    tool_calls_count=response.tool_calls_count,
+                    research_summary=response.research_summary,
+                )
+
                 yield DoneEvent(
                     execution_id=execution_id,
                     status=(

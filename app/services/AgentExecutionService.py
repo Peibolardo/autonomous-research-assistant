@@ -65,8 +65,8 @@ class AgentExecutionService:
         steps: Sequence[ExecutionStepDTO],
         artifacts: Sequence[ArtifactDTO],
         *,
-        context_compressions: int,
-        tool_calls_count: int,
+        context_compressions: int = 0,
+        tool_calls_count: int = 0,
         research_summary: str | None = None,
     ) -> AgentExecutionDTO:
         if response.status not in (AgentStatus.COMPLETED, AgentStatus.PARTIAL):
