@@ -24,3 +24,18 @@ Raised when an execution cannot make the requested status transition.
 """
 class ExecutionStateError(PersistenceError):
     pass
+
+
+
+"""
+Raised when the requested artifact metadata does not exist.
+"""
+class ArtifactNotFoundError(PersistenceError):
+    pass
+
+
+"""
+Raised when the artifact file is missing or its storage reference is unsafe.
+"""
+class ArtifactFileNotFoundError(PersistenceError):
+    pass

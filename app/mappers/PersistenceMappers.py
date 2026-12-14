@@ -1,4 +1,7 @@
+from pathlib import PureWindowsPath
 from uuid import UUID
+
+from pydantic import JsonValue
 
 from app.dto.agents.AgentResponse import AgentResponse
 from app.dto.events.ExecutionEvent import (
@@ -17,6 +20,7 @@ from app.dto.persistence.ExecutionStepDTO import ExecutionStepDTO
 from app.dto.persistence.SessionDTO import SessionDTO
 from app.enums.AgentTerminationReason import AgentTerminationReason
 from app.enums.ExecutionStatus import ExecutionStatus
+from app.exceptions.custom_exceptions.PersistenceExceptions import ArtifactFileNotFoundError
 from app.models.AgentExecution import AgentExecution
 from app.models.Artifact import Artifact
 from app.models.ExecutionStep import ExecutionStep
@@ -124,7 +128,7 @@ class PersistenceMappers:
         data = event.model_dump()
 
         input_data = {}
-        output_data = {}
+        output_data: dict[str, JsonValue] = {}
 
         if isinstance(event, (ToolCompletedEvent, ToolErrorEvent)):
             input_data = {
@@ -155,13 +159,29 @@ class PersistenceMappers:
     """
     @staticmethod
     def to_artifact(execution_id: UUID, artifact: ArtifactDTO) -> Artifact:
-        return Artifact(execution_id=execution_id, **artifact.model_dump())
+        return Artifact(execution_id=execution_id, **artifact.model_dump(exclude={"id"}))
 
     """
-    Return the stored artifact metadata.
+    Return stored artifact metadata with a relative reference and a plain filename.
     """
     @staticmethod
     def to_artifact_dto(artifact: Artifact) -> ArtifactDTO:
+        reference = PureWindowsPath(artifact.file_path)
+        filename = artifact.filename
+        if (
+            reference.drive
+            or reference.root
+            or not reference.parts
+            or ".." in reference.parts
+            or ":" in artifact.file_path
+            or "\0" in artifact.file_path
+            or PureWindowsPath(filename).name != filename
+            or filename in {".", ".."}
+            or ":" in filename
+            or "\0" in filename
+        ):
+            raise ArtifactFileNotFoundError("Artifact file not found.")
+
         return ArtifactDTO.model_validate(artifact, from_attributes=True)
 
     """

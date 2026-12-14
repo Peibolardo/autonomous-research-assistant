@@ -11,6 +11,9 @@ from app.exceptions.custom_exceptions.LLMExceptions import LLMError
 from app.exceptions.custom_exceptions.PersistenceExceptions import PersistenceError
 from app.exceptions.ExceptionHandler import ExceptionHandler
 from app.router.AgentRouter import router as agent_router
+from app.router.ArtifactRouter import router as artifact_router
+from app.router.ExecutionRouter import router as execution_router
+from app.router.SessionRouter import router as session_router
 
 configure_logging()
 
@@ -23,6 +26,9 @@ app = FastAPI(
 )
 
 app.include_router(agent_router)
+app.include_router(session_router)
+app.include_router(execution_router)
+app.include_router(artifact_router)
 
 
 # Register the exception handler for LLMError to handle exceptions raised by the LLM client.

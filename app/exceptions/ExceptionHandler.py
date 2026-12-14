@@ -16,6 +16,8 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMRateLimitError,
 )
 from app.exceptions.custom_exceptions.PersistenceExceptions import (
+    ArtifactFileNotFoundError,
+    ArtifactNotFoundError,
     ExecutionNotFoundError,
     ExecutionStateError,
     PersistenceError,
@@ -65,7 +67,10 @@ class ExceptionHandler:
     """
     @staticmethod
     async def handle_persistence_exception(request: Request, exc: PersistenceError) -> JSONResponse:
-        if isinstance(exc, (SessionNotFoundError, ExecutionNotFoundError)):
+        if isinstance(exc, (
+            SessionNotFoundError, ExecutionNotFoundError, ArtifactNotFoundError,
+            ArtifactFileNotFoundError,
+        )):
             status_code = status.HTTP_404_NOT_FOUND
         elif isinstance(exc, ExecutionStateError):
             status_code = status.HTTP_409_CONFLICT

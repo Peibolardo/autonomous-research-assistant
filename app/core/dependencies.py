@@ -9,7 +9,9 @@ from app.config.ModelConfig import ModelConfig
 from app.database.Database import Database
 from app.services.AgentExecutionService import AgentExecutionService
 from app.services.AgentService import AgentService
+from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
+from app.tools.implementations.document_generator.DocumentGeneratorTool import DocumentGeneratorTool
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
 
@@ -109,3 +111,11 @@ def get_agent_service(
         config=config,
         agent=agent,
     )
+
+
+
+"""
+Provide artifact operations using the shared session factory and local document storage.
+"""
+def get_artifact_service(database: Annotated[Database, Depends(get_database)]) -> ArtifactService:
+    return ArtifactService(database.session_factory, DocumentGeneratorTool.STORAGE_DIR)
