@@ -76,6 +76,12 @@ class AgentService:
         steps: list[ExecutionStepDTO] = []
         artifacts: list[ArtifactDTO] = []
 
+        # Get the session summary through the session
+        session = self.session_service.get_session(session_id)
+        session_summary = session.summary
+
+        artifact_context = await self._build_artifact_context(session.id)
+
         # Each execution owns its event queue and closes it when the agent stops.
         publisher = PublisherService()
 
@@ -85,7 +91,7 @@ class AgentService:
         async def run_agent() -> AgentResponse:
             try:
                 return await self.agent.run(
-                    message=request.message, execution_id=execution_id, publisher=publisher,
+                    message=request.message, execution_id=execution_id, publisher=publisher, session_summary=session_summary, artifact_context=artifact_context
                 )
             finally:
                 await publisher.close()
@@ -205,3 +211,36 @@ class AgentService:
         )
 
         return session.id
+
+    async def build_artifact_context(self, session_id: UUID) -> str:
+
+        artifacts = await self.artifact_service.get_recent_session_artifacts(session_id, self.agent_config.max_recent_artifacts)
+
+        remaining_tokens = self.agent_config.artifact_context_token_budget
+
+        context: list[str] = []
+
+        for artifact in artifacts:
+
+            if remaining_tokens <= 0:
+                break
+
+            content = await self.artifact_service.read_artifact_content(artifact)
+
+            document_context = (
+                f"Document: {artifact.filename}\n"
+                f"{content}"
+            )
+
+            token_count = self.token_estimator.estimate_text_tokens(
+                document_context
+            )
+
+            if token_count > remaining_tokens:
+                continue
+
+            context.append(document_context)
+
+            remaining_tokens -= token_count
+
+        return "\n\n".join(context) if context else None

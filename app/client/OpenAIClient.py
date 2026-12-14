@@ -36,11 +36,8 @@ class OpenAIClient:
     """
     async def generate(self, request: LLMRequest) -> LLMResponse:
         try:
-            self.logger.info(
-                "Starting LLM invocation | model=%s | reasoning_effort=%s",
-                request.config.model,
-                request.config.reasoning_effort,
-            )
+
+            self.logger.info("Starting LLM invocation | model=%s | reasoning_effort=%s", request.config.model, request.config.reasoning_effort)
 
             start_time = perf_counter()
             response = await self.client.responses.create(

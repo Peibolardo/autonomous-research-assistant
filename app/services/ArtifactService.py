@@ -38,6 +38,21 @@ class ArtifactService:
             return PersistenceMappers.to_artifact_dto(artifact)
 
     """
+    Retrieve recent artifacts associated with a research session.
+    """
+    async def get_recent_artifacts_by_session_id(self, session_id: UUID, limit: int) -> list[ArtifactDTO]:
+        async with self.session_factory() as db:
+                    artifact_list = await ArtifactRepository(db).find_recent_by_session_id(session_id, limit)
+                    if artifact_list is None:
+                        raise ArtifactNotFoundError("Artifact not found.")
+
+                    return [
+                        PersistenceMappers.to_artifact_dto(artifact)
+                        for artifact in artifact_list
+                    ]
+
+
+    """
     Look up the artifact once and resolve its file after closing the read session.
     """
     async def get_download(self, artifact_id: UUID) -> tuple[ArtifactDTO, Path]:
@@ -59,3 +74,12 @@ class ArtifactService:
             raise ArtifactFileNotFoundError("Artifact file not found.") from exc
 
         raise ArtifactFileNotFoundError("Artifact file not found.")
+
+    async def read_artifact_content(self, artifact: ArtifactDTO) -> str:
+
+        file_path = self._resolve_file(artifact.file_path)
+
+        return await asyncio.to_thread(
+            file_path.read_text,
+            encoding="utf-8",
+        )

@@ -37,4 +37,8 @@ class AgentConfig(BaseSettings):
     recent_iterations_to_preserve: int = Field(default=1, ge=0)
     max_context_compressions: int = 3
 
+    session_summary_max_output_tokens: int = 2000
+    artifact_context_token_budget: int = 6000
+    max_recent_artifacts: int = 2
+
     timeout_seconds: float = Field(default=120,validation_alias="AGENT_TIMEOUT", gt=0)

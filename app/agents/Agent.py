@@ -118,14 +118,16 @@ class Agent:
     underlying operations propagate when the run deadline has not expired.
     """
     async def run(
-        self, publisher: PublisherService, execution_id: UUID, message: str,
+        self, publisher: PublisherService, execution_id: UUID, message: str, session_summary: str | None = None, artifact_context: str | None = None,
     ) -> AgentResponse:
 
         # Create fresh state and retain the original request for each model invocation.
         state = AgentState(
             execution=ExecutionState(execution_id=execution_id),
             research=ResearchState(
-                request_message=message
+                request_message=message,
+                session_summary=session_summary,
+                artifact_context=artifact_context,
             )
         )
 
