@@ -76,6 +76,9 @@ class AgentService:
 
         agent_task = asyncio.create_task(run_agent())
 
+        finalized = False
+        termination_reason: AgentTerminationReason | None = None
+
         try:
             async for event in publisher.subscribe():
 
@@ -101,6 +104,8 @@ class AgentService:
                     research_summary=response.research_summary,
                 )
 
+                finalized = True
+
                 yield DoneEvent(
                     execution_id=execution_id,
                     status=(
@@ -111,11 +116,38 @@ class AgentService:
                     response=response,
                 )
 
+        except asyncio.CancelledError:
+
+            termination_reason = AgentTerminationReason.CANCELLED
+
+            self.logger.info(
+                "Agent execution cancelled | execution_id=%s",
+                execution_id,
+            )
+            raise
+
+        except Exception as exc:
+
+            raise
+
         finally:
             if not agent_task.done():
                 agent_task.cancel()
 
             await asyncio.gather(agent_task, return_exceptions=True)
+
+             # Persist an unsuccessful execution only if it was not finalized.
+            if not finalized:
+
+                try:
+                    await self.execution_service.fail_execution(execution_id=execution_id, termination_reason=termination_reason)
+
+                except Exception:
+
+                    self.logger.exception(
+                        "Unable to persist failed execution | execution_id=%s",
+                        execution_id,
+                    )
 
 
 

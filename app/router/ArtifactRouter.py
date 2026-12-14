@@ -37,6 +37,7 @@ Download a generated file using the stored filename.
         },
     },
 )
+
 async def download_artifact(
     artifact_id: UUID,
     service: Annotated[ArtifactService, Depends(get_artifact_service)],
