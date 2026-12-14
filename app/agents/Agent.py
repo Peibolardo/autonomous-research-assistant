@@ -30,6 +30,7 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMProviderError,
     LLMRateLimitError,
 )
+from app.infraestructure.PublisherService import PublisherService
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.AgentMappers import AgentMappers
@@ -113,7 +114,7 @@ class Agent:
     Translate expiration of that deadline into AgentTimeoutError. Timeouts from
     underlying operations propagate when the run deadline has not expired.
     """
-    async def run(self, message: str) -> AgentResponse:
+    async def run(self, publish: PublisherService, execution_id: UUID, message: str) -> AgentResponse:
 
         # Create fresh state and retain the original request for each model invocation.
         state = AgentState(

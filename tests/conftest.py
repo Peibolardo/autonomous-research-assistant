@@ -70,6 +70,7 @@ def agent_client(
     database_url = "postgresql+asyncpg://test:test@localhost/test"
     monkeypatch.setenv("DATABASE_URL", database_url)
     database = MagicMock(spec=Database)
+    database.session_factory = MagicMock()
     database_factory = MagicMock(return_value=database)
     monkeypatch.setattr(lifespan, "Database", database_factory)
 

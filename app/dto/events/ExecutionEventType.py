@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ExecutionEventType(Enum):
+class ExecutionEventType(StrEnum):
     METADATA = "metadata"
     ITERATION_STARTED = "iteration_started"
     LLM_STARTED = "llm_started"

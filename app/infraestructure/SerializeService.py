@@ -1,21 +1,27 @@
-from pydantic import BaseModel
+from collections.abc import AsyncIterator
 
-from app.dto.events.ExecutionEventType import ExecutionEventType
+from app.dto.events.ExecutionEvent import ExecutionEvent
 
-'''
-Service with the objective to serialize the information of each event to send it through AsyncInterator[str]
-event -> represents our DTO passed depending on the event
-event_type -> The enum created to restrict our Stream Events
-'''
+"""
+Serialize execution events as SSE frames using their enum value as the event name.
+"""
 class SerializeService:
 
-    def serialize_event(
-    self,
-    event: BaseModel,
-    event_type: ExecutionEventType
-    ) -> str:
-
+    """
+    Encode one event as an SSE frame with its enum value as the event name.
+    """
+    @staticmethod
+    def serialize_event(event: ExecutionEvent) -> str:
         return (
-            f"event: {event_type.value}\n"
+            f"event: {event.type.value}\n"
             f"data: {event.model_dump_json()}\n\n"
         )
+
+    """
+    Serialize each incoming event as it arrives.
+    """
+    @staticmethod
+    async def serialize_stream(events: AsyncIterator[ExecutionEvent]) -> AsyncIterator[str]:
+
+        async for event in events:
+            yield SerializeService.serialize_event(event)

@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, Field, NonNegativeInt
 
 from app.dto.agents.AgentResponse import AgentResponse
+from app.dto.events.ExecutionEventType import ExecutionEventType
 from app.dto.metrics.TokenUsage import TokenUsage
 from app.dto.persistence.ArtifactDTO import ArtifactDTO
 from app.enums.AgentTerminationReason import AgentTerminationReason
@@ -22,14 +23,14 @@ class Event(BaseModel):
 
 class MetadataEvent(Event):
 
-    type: Literal["metadata"] = "metadata"
+    type: Literal[ExecutionEventType.METADATA] = ExecutionEventType.METADATA
     session_id: UUID
     execution_id: UUID
 
 
 class IterationStartedEvent(Event):
 
-    type: Literal["iteration_started"] = "iteration_started"
+    type: Literal[ExecutionEventType.ITERATION_STARTED] = ExecutionEventType.ITERATION_STARTED
     iteration: NonNegativeInt
 
 
@@ -61,13 +62,13 @@ type ModelStepType = Literal[
 
 class LLMStartedEvent(OperationEvent):
 
-    type: Literal["llm_started"] = "llm_started"
+    type: Literal[ExecutionEventType.LLM_STARTED] = ExecutionEventType.LLM_STARTED
     step_type: ModelStepType = ExecutionStepType.LLM_INVOCATION
 
 
 class LLMCompletedEvent(FinishedOperationEvent):
 
-    type: Literal["llm_completed"] = "llm_completed"
+    type: Literal[ExecutionEventType.LLM_COMPLETED] = ExecutionEventType.LLM_COMPLETED
     step_type: ModelStepType = ExecutionStepType.LLM_INVOCATION
     status: Literal[ExecutionStepStatus.COMPLETED] = ExecutionStepStatus.COMPLETED
     token_usage: TokenUsage | None = None
@@ -75,7 +76,7 @@ class LLMCompletedEvent(FinishedOperationEvent):
 
 class LLMErrorEvent(FinishedOperationEvent):
 
-    type: Literal["llm_error"] = "llm_error"
+    type: Literal[ExecutionEventType.LLM_ERROR] = ExecutionEventType.LLM_ERROR
     step_type: ModelStepType = ExecutionStepType.LLM_INVOCATION
     status: Literal[ExecutionStepStatus.FAILED] = ExecutionStepStatus.FAILED
     error_code: Literal["connection", "rate_limit", "provider", "incomplete", "invalid_response"]
@@ -84,13 +85,13 @@ class LLMErrorEvent(FinishedOperationEvent):
 
 class ToolStartedEvent(OperationEvent):
 
-    type: Literal["tool_started"] = "tool_started"
+    type: Literal[ExecutionEventType.TOOL_STARTED] = ExecutionEventType.TOOL_STARTED
     tool_name: str
 
 
 class ToolCompletedEvent(FinishedOperationEvent):
 
-    type: Literal["tool_completed"] = "tool_completed"
+    type: Literal[ExecutionEventType.TOOL_COMPLETED] = ExecutionEventType.TOOL_COMPLETED
     step_type: Literal[ExecutionStepType.TOOL_EXECUTION] = ExecutionStepType.TOOL_EXECUTION
     status: Literal[ExecutionStepStatus.COMPLETED] = ExecutionStepStatus.COMPLETED
     tool_name: str
@@ -98,7 +99,7 @@ class ToolCompletedEvent(FinishedOperationEvent):
 
 class ToolErrorEvent(FinishedOperationEvent):
 
-    type: Literal["tool_error"] = "tool_error"
+    type: Literal[ExecutionEventType.TOOL_ERROR] = ExecutionEventType.TOOL_ERROR
     step_type: Literal[ExecutionStepType.TOOL_EXECUTION] = ExecutionStepType.TOOL_EXECUTION
     status: Literal[ExecutionStepStatus.FAILED] = ExecutionStepStatus.FAILED
     tool_name: str
@@ -110,7 +111,7 @@ Report applied compression as the operation outcome for its correlated LLM start
 """
 class ContextCompressedEvent(FinishedOperationEvent):
 
-    type: Literal["context_compressed"] = "context_compressed"
+    type: Literal[ExecutionEventType.CONTEXT_COMPRESSED] = ExecutionEventType.CONTEXT_COMPRESSED
     step_type: Literal[ExecutionStepType.CONTEXT_COMPRESSION] = (
         ExecutionStepType.CONTEXT_COMPRESSION
     )
@@ -121,7 +122,7 @@ class ContextCompressedEvent(FinishedOperationEvent):
 
 class ArtifactCreatedEvent(Event):
 
-    type: Literal["artifact_created"] = "artifact_created"
+    type: Literal[ExecutionEventType.ARTIFACT_CREATED] = ExecutionEventType.ARTIFACT_CREATED
     iteration: NonNegativeInt
     operation_id: str
     artifact: ArtifactDTO
@@ -132,7 +133,7 @@ Carry the usable final result after the persistence transaction commits.
 """
 class DoneEvent(Event):
 
-    type: Literal["done"] = "done"
+    type: Literal[ExecutionEventType.DONE] = ExecutionEventType.DONE
     execution_id: UUID
     status: Literal[ExecutionStatus.COMPLETED, ExecutionStatus.PARTIAL]
     response: AgentResponse
@@ -140,7 +141,7 @@ class DoneEvent(Event):
 
 class ErrorEvent(Event):
 
-    type: Literal["error"] = "error"
+    type: Literal[ExecutionEventType.ERROR] = ExecutionEventType.ERROR
     execution_id: UUID
     status: Literal[ExecutionStatus.FAILED] = ExecutionStatus.FAILED
     termination_reason: AgentTerminationReason | None = None

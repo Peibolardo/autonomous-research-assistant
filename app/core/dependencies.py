@@ -8,6 +8,7 @@ from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.database.Database import Database
 from app.services.AgentExecutionService import AgentExecutionService
+from app.services.AgentService import AgentService
 from app.services.SessionService import SessionService
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
@@ -90,3 +91,21 @@ def get_agent_execution_service(
     database: Annotated[Database, Depends(get_database)],
 ) -> AgentExecutionService:
     return AgentExecutionService(database.session_factory)
+
+
+
+"""
+Provide the agent service using the existing request-scoped dependencies.
+"""
+def get_agent_service(
+    session_service: Annotated[SessionService, Depends(get_session_service)],
+    execution_service: Annotated[AgentExecutionService, Depends(get_agent_execution_service)],
+    config: Annotated[ModelConfig, Depends(get_model_config)],
+    agent: Annotated[Agent, Depends(get_agent)],
+) -> AgentService:
+    return AgentService(
+        session_service=session_service,
+        execution_service=execution_service,
+        config=config,
+        agent=agent,
+    )
