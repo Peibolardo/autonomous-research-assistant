@@ -279,6 +279,13 @@ uv run python -m mypy
 
 All development tools are configured centrally in `pyproject.toml` and managed as development dependencies through uv.
 
+### Session memory
+
+Completed and partial runs schedule a background update of the session's research summary.
+The next run can use the previous summary if an update is still pending. Updates for the same
+session are serialized within one application process. Pending updates can be lost when the
+process stops, and separate application workers do not coordinate their updates.
+
 ## 🔄 Current Status
 
 **v1.3 — Agent State & Memory** *(in progress)*

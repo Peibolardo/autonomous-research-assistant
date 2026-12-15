@@ -5,6 +5,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai.types.responses import Response, ResponseFunctionToolCall
+from stream_support import done_payload
 
 
 def test_agent_returns_generated_response(
@@ -15,7 +16,7 @@ def test_agent_returns_generated_response(
     response = agent_client.post("/agent/run", json={"message": "Summarize this."})
 
     assert response.status_code == 200
-    payload = response.json()
+    payload = done_payload(response)
     wall_time = payload.pop("total_execution_time")
     timers = payload.pop("execution_times")
     assert wall_time > 0
@@ -37,6 +38,9 @@ def test_agent_returns_generated_response(
             "cached_tokens": 8,
         },
         "iterations": 1,
+        "context_compressions": 0,
+        "tool_calls_count": 0,
+        "research_summary": None,
         "tool_execution_count": {
             "successful_tools": 0,
             "failed_tools": 0,
@@ -85,7 +89,7 @@ def test_agent_returns_tool_result_to_model(
     response = agent_client.post("/agent/run", json={"message": "Calculate 2 + 2."})
 
     assert response.status_code == 200
-    payload = response.json()
+    payload = done_payload(response)
     assert payload["content"] == "Test answer"
     assert payload["iterations"] == 2
     assert payload["tool_execution_count"]["successful_tools"] == 1

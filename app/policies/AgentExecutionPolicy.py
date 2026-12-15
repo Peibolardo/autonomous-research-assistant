@@ -1,6 +1,6 @@
 from app.config.AgentConfig import AgentConfig
 from app.exceptions.custom_exceptions.AgentExceptions import AgentTokenLimitError
-from app.models.agents.AgentState import AgentState
+from app.state.ExecutionState import ExecutionState
 
 """
 Evaluate execution budgets and decide when the agent should switch to synthesis.
@@ -16,14 +16,14 @@ class AgentExecutionPolicy:
     """
     Return whether executing the entire requested batch would exceed the tool-call budget.
     """
-    def exceeds_tool_budget(self, state: AgentState, requested_calls: int) -> bool:
+    def exceeds_tool_budget(self, state: ExecutionState, requested_calls: int) -> bool:
 
         return state.tool_calls_count + requested_calls > self.config.max_tool_calls
 
     """
     Check recorded usage after a model call. Usage equal to the limit is allowed.
     """
-    def validate_token_budget(self, state: AgentState) -> None:
+    def validate_token_budget(self, state: ExecutionState) -> None:
 
         if state.usage is not None and state.usage.total_tokens > self.config.max_total_tokens:
             raise AgentTokenLimitError("Maximum token budget exceeded.")
@@ -31,7 +31,7 @@ class AgentExecutionPolicy:
     """
     Require a positive remaining token budget before another model call.
     """
-    def validate_remaining_token_budget(self, state: AgentState) -> None:
+    def validate_remaining_token_budget(self, state: ExecutionState) -> None:
 
         if state.usage is not None and state.usage.total_tokens >= self.config.max_total_tokens:
             raise AgentTokenLimitError("No remaining token budget.")
@@ -39,7 +39,7 @@ class AgentExecutionPolicy:
     """
     Return whether reported usage has reached the token threshold for switching to synthesis.
     """
-    def has_reached_synthesis_threshold(self, state: AgentState) -> bool:
+    def has_reached_synthesis_threshold(self, state: ExecutionState) -> bool:
 
         if state.usage is None:
             return False
@@ -53,7 +53,7 @@ class AgentExecutionPolicy:
     """
     def exceeds_repetition_limit(
         self,
-        state: AgentState,
+        state: ExecutionState,
         fingerprint: str,
         admitted_calls: int = 0,
     ) -> bool:
@@ -61,4 +61,57 @@ class AgentExecutionPolicy:
         return (
             state.get_tool_call_count(fingerprint) + admitted_calls
             >= self.config.max_identical_tool_calls
+        )
+
+
+    """
+    Return the tokens left for synthesis after subtracting the run's recorded usage.
+    """
+    def get_remaining_synthesis_budget(self, state: ExecutionState) -> int:
+
+        used_tokens = state.usage.total_tokens if state.usage is not None else 0
+        return self.config.max_total_tokens - used_tokens
+
+
+    """
+    Return the tokens left for execution after reserving the configured synthesis budget.
+    """
+    def get_remaining_execution_budget(self, state: ExecutionState) -> int:
+
+        return self.get_remaining_synthesis_budget(state) - self.config.synthesis_token_budget
+
+    """
+    Subtract the input estimate and safety margin from the budget and context window.
+    Return the smallest of those two limits and the model's output limit.
+    A result of zero or less means there is no room for output.
+    """
+    def calculate_available_output_tokens(
+        self,
+        remaining_budget: int,
+        estimated_input_tokens: int,
+        context_window: int,
+        max_output_tokens: int,
+    ) -> int:
+
+        reserved_input_tokens = (
+            estimated_input_tokens
+            + self.config.input_safety_margin
+        )
+
+        return min(
+            remaining_budget - reserved_input_tokens,
+            context_window - reserved_input_tokens,
+            max_output_tokens,
+        )
+
+    """
+    Check whether the unsummarized context meets the threshold and a compression attempt remains.
+    """
+    def should_summary_context(self, state: ExecutionState, unsummarized_tokens: int) -> bool:
+
+        return (
+            unsummarized_tokens
+            >= self.config.context_compression_threshold
+            and state.context_compressions
+            < self.config.max_context_compressions
         )

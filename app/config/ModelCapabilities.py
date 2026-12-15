@@ -6,6 +6,7 @@ This includes the context window size, maximum output tokens, support for tool c
 for structured output, and supported reasoning effort levels.
 """
 class ModelCapabilities(BaseModel):
+
     model_config = ConfigDict(frozen=True)
 
     context_window: int = Field(gt=0)

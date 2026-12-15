@@ -6,18 +6,51 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai.types.responses import Response, ResponseFunctionToolCall
+from stream_support import done_payload, execute_batch
 
+from app.dto.events.OperationContext import OperationContext
+from app.dto.metrics.TimeDistribution import TimeDistribution
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.enums.ToolExecutionStatus import ToolExecutionStatus
+from app.infraestructure.PublisherService import PublisherService
 from app.mappers.ToolMappers import ToolMappers
-from app.models.agents.AgentState import AgentState
-from app.models.agents.TimeDistribution import TimeDistribution
+from app.state.AgentState import AgentState
+from app.state.ExecutionState import ExecutionState
+from app.state.ResearchState import ResearchState
 from app.tools.implementations.calculator.CalculatorParameters import CalculatorParameters
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
+from app.tools.implementations.document_generator.DocumentGeneratorResult import (
+    DocumentGeneratorResult,
+)
 from app.tools.ToolBatchExecutor import ToolBatchExecutor
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
+
+
+def test_agent_state_initializes_independent_execution_and_research_state() -> None:
+    first = AgentState(research=ResearchState(request_message="First request"))
+    second = AgentState(research=ResearchState(request_message="Second request"))
+
+    assert first.execution.iteration == second.execution.iteration == 0
+    assert first.execution.usage is second.execution.usage is None
+    assert first.research.request_message == "First request"
+    first.execution.register_tool_call("calculator")
+    first.research.register_iteration([{"role": "user", "content": "Past request"}], 1)
+    first.research.register_iteration([{"role": "user", "content": "Recent request"}], 1)
+    first.research.generated_document_ids.append("first-document")
+
+    assert second.execution.tool_call_history == {}
+    assert second.research.model_dump() == {
+        "request_message": "Second request",
+        "session_summary": None,
+        "artifact_context": None,
+        "summary": "",
+        "recent_iterations": [],
+        "unsummarized_items": [],
+        "execution_history": [],
+        "generated_document_ids": [],
+    }
 
 
 def test_time_distribution_defaults_and_fractional_overhead() -> None:
@@ -43,8 +76,8 @@ def test_time_distribution_defaults_and_fractional_overhead() -> None:
 
 
 def test_registering_tool_outcomes_updates_metrics_without_spending_budget() -> None:
-    state = AgentState(iteration=2, tool_calls_count=1)
-    other_run = AgentState()
+    state = ExecutionState(iteration=2, tool_calls_count=1)
+    other_run = ExecutionState()
     for index, status in enumerate(ToolExecutionStatus, start=1):
         success = status is ToolExecutionStatus.COMPLETED
         result = ToolResult(
@@ -114,11 +147,14 @@ def test_individual_tool_timing_excludes_semaphore_wait(monkeypatch: pytest.Monk
         queued = asyncio.Event()
         execute_with_semaphore = batch_executor._execute_with_semaphore
 
-        async def watch_queue(call: ToolCall, semaphore: asyncio.Semaphore) -> ToolResult:
+        async def watch_queue(
+            call: ToolCall, semaphore: asyncio.Semaphore,
+            context: OperationContext, publisher: PublisherService,
+        ) -> ToolResult:
             if call.call_id == "second":
                 assert semaphore.locked()
                 queued.set()
-            return await execute_with_semaphore(call, semaphore)
+            return await execute_with_semaphore(call, semaphore, context, publisher)
 
         async def calculate(arguments: CalculatorParameters) -> str:
             nonlocal clock
@@ -135,7 +171,7 @@ def test_individual_tool_timing_excludes_semaphore_wait(monkeypatch: pytest.Monk
             ToolCall(call_id="first", name="calculator", arguments='{"expression":"1"}'),
             ToolCall(call_id="second", name="calculator", arguments='{"expression":"2"}'),
         ]
-        results = await asyncio.wait_for(batch_executor.execute_batch(calls, 1), timeout=2)
+        results = await asyncio.wait_for(execute_batch(batch_executor, calls, 1), timeout=2)
 
         assert [result.execution_time for result in results] == [1.5, 0.25]
         assert [result.output for result in results] == ["1", "2"]
@@ -155,7 +191,8 @@ def test_synthesis_serializes_accumulated_wall_time_and_ordered_tool_metrics(
     monkeypatch.setattr(app.state.agent_config, "max_identical_tool_calls", 1)
     monkeypatch.setattr(app.state.agent_config, "max_tool_calls", 4)
     monkeypatch.setattr(
-        "app.agents.Agent.perf_counter", Mock(side_effect=[0.0, 3.0, 5.0, 8.0, 9.5, 14.0])
+        "app.agents.Agent.perf_counter",
+        Mock(side_effect=[0.0, 0.5, 3.0, 5.0, 5.5, 8.0, 9.5, 9.75, 14.0]),
     )
     monkeypatch.setattr(
         "app.client.OpenAIClient.perf_counter", Mock(side_effect=[1.0, 3.0, 6.0, 8.0, 10.0, 13.0])
@@ -175,7 +212,9 @@ def test_synthesis_serializes_accumulated_wall_time_and_ordered_tool_metrics(
         return "raw calculator output"
 
     monkeypatch.setattr(app.state.tool_registry.get_tool("calculator"), "execute", calculate)
-    save_document = AsyncMock(return_value="raw document output")
+    save_document = AsyncMock(return_value=DocumentGeneratorResult(
+        document_id="document", title="Notes", filename="report.md", size_bytes=6,
+    ).model_dump_json())
     monkeypatch.setattr(
         app.state.tool_registry.get_tool("document_generation"), "execute", save_document
     )
@@ -201,7 +240,7 @@ def test_synthesis_serializes_accumulated_wall_time_and_ordered_tool_metrics(
     response = agent_client.post("/agent/run", json={"message": "Run the report."})
 
     assert response.status_code == 200
-    payload = response.json()
+    payload = done_payload(response)
     assert "execution_id" not in payload
     assert payload["status"] == "partial"
     assert payload["termination_reason"] == "iteration_limit"

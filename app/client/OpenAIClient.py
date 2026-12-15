@@ -3,15 +3,15 @@ from time import perf_counter
 
 from openai import APIConnectionError, APIError, AsyncOpenAI, RateLimitError
 
+from app.dto.llms.LLMRequest import LLMRequest
+from app.dto.llms.LLMResponse import LLMResponse
+from app.dto.metrics.TokenUsage import TokenUsage
 from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMConnectionError,
     LLMProviderError,
     LLMRateLimitError,
 )
 from app.mappers.ToolMappers import ToolMappers
-from app.models.llms.LLMRequest import LLMRequest
-from app.models.llms.LLMResponse import LLMResponse
-from app.models.TokenUsage import TokenUsage
 
 
 class OpenAIClient:
@@ -24,8 +24,9 @@ class OpenAIClient:
     """
     Function that sends one asynchronous request to the OpenAI Responses API.
 
-    Sends the input items and tool definitions, and maps the model configuration
-    to API parameters for system instructions, output token limit, and reasoning effort.
+    Sends the input items, tool definitions, and output token limit for this invocation.
+    Uses invocation-specific instructions when supplied and the model configuration otherwise.
+    Takes reasoning effort from the model configuration.
     Uses store=False for caller-managed context and requests encrypted reasoning
     content so the caller can carry reasoning items into a later request.
 
@@ -35,18 +36,19 @@ class OpenAIClient:
     """
     async def generate(self, request: LLMRequest) -> LLMResponse:
         try:
-            self.logger.info(
-                "Starting LLM invocation | model=%s | reasoning_effort=%s",
-                request.config.model,
-                request.config.reasoning_effort,
-            )
+
+            self.logger.info("Starting LLM invocation | model=%s | reasoning_effort=%s", request.config.model, request.config.reasoning_effort)
 
             start_time = perf_counter()
             response = await self.client.responses.create(
                 model=request.config.model,
-                instructions=request.config.system_prompt,
+                instructions=(
+                    request.specific_system_prompt
+                    if request.specific_system_prompt is not None
+                    else request.config.system_prompt
+                ),
                 input=request.input,
-                max_output_tokens=request.config.max_output_tokens,
+                max_output_tokens=request.max_output_tokens,
                 reasoning={"effort": request.config.reasoning_effort},
                 tools=request.tools,
                 # Encrypted reasoning can be reused when storage is disabled.

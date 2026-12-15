@@ -1,11 +1,11 @@
 from pydantic import BaseModel, Field
 
-from app.dto.tools.ToolExecutionCount import ToolExecutionCount
-from app.dto.tools.ToolExecutionMetric import ToolExecutionMetrics
+from app.dto.metrics.TimeDistribution import TimeDistribution
+from app.dto.metrics.TokenUsage import TokenUsage
+from app.dto.metrics.ToolExecutionCount import ToolExecutionCount
+from app.dto.metrics.ToolExecutionMetric import ToolExecutionMetrics
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
-from app.models.agents.TimeDistribution import TimeDistribution
-from app.models.TokenUsage import TokenUsage
 
 """
 Expose the outcome of an agent run, its final model response, and its metrics.
@@ -38,6 +38,9 @@ class AgentResponse(BaseModel):
     content: str
     usage: TokenUsage | None
     iterations: int
+    context_compressions: int = 0
+    tool_calls_count: int = 0
+    research_summary: str | None = None
 
     tool_execution_count: ToolExecutionCount
 

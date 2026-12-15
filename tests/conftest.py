@@ -1,15 +1,24 @@
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, Mock
+from uuid import uuid4
 
 import pytest
+import tiktoken
 from fastapi.testclient import TestClient
 from openai.types.responses import Response
 from tavily import AsyncTavilyClient
 
 from app.core import lifespan
+from app.core.dependencies import (
+    get_agent_execution_service,
+    get_artifact_service,
+    get_session_service,
+)
+from app.database.Database import Database
 from app.main import app
+from app.services.ArtifactService import ArtifactService
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
     DocumentGeneratorTool,
 )
@@ -33,11 +42,26 @@ def tavily_client() -> MagicMock:
 
 
 @pytest.fixture
+def tokenizer_encoding(monkeypatch: pytest.MonkeyPatch) -> tiktoken.Encoding:
+    encoding = tiktoken.Encoding(
+        name="o200k_base",
+        pat_str=r"(?s).",
+        mergeable_ranks={bytes([value]): value for value in range(256)},
+        special_tokens={"<|endoftext|>": 256},
+    )
+
+    # Keep tokenizer setup offline while retaining real model lookup and tokenization.
+    monkeypatch.setitem(tiktoken.registry.ENCODINGS, encoding.name, encoding)
+    return encoding
+
+
+@pytest.fixture
 def agent_client(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     sdk_client: SimpleNamespace,
     tavily_client: MagicMock,
+    tokenizer_encoding: tiktoken.Encoding,
 ) -> Iterator[TestClient]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "unused-test-key")
@@ -49,6 +73,33 @@ def agent_client(
     monkeypatch.setenv("MAX_OUTPUT_TOKENS", "256")
     monkeypatch.setenv("REASONING_EFFORT", "low")
     monkeypatch.setenv("MAX_AGENT_ITERATIONS", "3")
+    monkeypatch.setenv("MIN_OUTPUT_TOKENS", "16")
+    database_url = "postgresql+asyncpg://test:test@localhost/test"
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    database = MagicMock(spec=Database)
+    database.session_factory = MagicMock()
+    # Exercise the real SSE orchestration while keeping persistence outside these agent tests.
+    session_service = SimpleNamespace(
+        resolve_session=AsyncMock(
+            side_effect=lambda *_args, **_kwargs: SimpleNamespace(id=uuid4(), summary=None),
+        ),
+    )
+    execution_service = SimpleNamespace(
+        start_execution=AsyncMock(side_effect=lambda *_: uuid4()),
+        finalize_execution=AsyncMock(),
+        fail_execution=AsyncMock(),
+    )
+    monkeypatch.setitem(app.dependency_overrides, get_session_service, lambda: session_service)
+    monkeypatch.setitem(
+        app.dependency_overrides, get_agent_execution_service, lambda: execution_service,
+    )
+
+    artifact_service = Mock(spec=ArtifactService)
+    artifact_service.get_recent_artifacts_by_session_id.return_value = []
+    monkeypatch.setitem(app.dependency_overrides, get_artifact_service, lambda: artifact_service)
+
+    database_factory = MagicMock(return_value=database)
+    monkeypatch.setattr(lifespan, "Database", database_factory)
 
     sdk_context = MagicMock()
     sdk_context.__aenter__.return_value = sdk_client
@@ -59,12 +110,18 @@ def agent_client(
     monkeypatch.setattr(DocumentGeneratorTool, "STORAGE_DIR", tmp_path / "storage")
 
     with TestClient(app) as client:
+        database_factory.assert_called_once_with(database_url)
+        database.check_connection.assert_awaited_once()
+        assert app.state.database is database
         sdk_factory.assert_called_once_with(api_key="unused-test-key", timeout=12.0, max_retries=0)
         sdk_context.__aenter__.assert_awaited_once()
         tavily_factory.assert_called_once_with(api_key="unused-tavily-test-key")
         tavily_client.__aenter__.assert_awaited_once()
+        # Agent-loop tests assert provider call counts independently of session memory.
+        monkeypatch.setattr(app.state.session_memory_service, "schedule_summarization", Mock())
         yield client
 
+    database.close.assert_awaited_once()
     sdk_context.__aexit__.assert_awaited_once()
     tavily_client.__aexit__.assert_awaited_once_with(None, None, None)
 

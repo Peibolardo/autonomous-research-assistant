@@ -12,6 +12,8 @@ Represent one model invocation in the agent loop.
   and append tool results so the model can continue.
 - tools: Function definitions the model can request, including their parameter schemas.
   Defaults to an empty list.
+- max_output_tokens: Output token limit calculated for this invocation.
+- specific_system_prompt: Optional system instructions for this invocation.
 """
 class LLMRequest(BaseModel):
 
@@ -24,3 +26,7 @@ class LLMRequest(BaseModel):
     tools: list[FunctionToolParam] = Field(
         default_factory=list
     )
+
+    max_output_tokens: int
+
+    specific_system_prompt: str | None = None

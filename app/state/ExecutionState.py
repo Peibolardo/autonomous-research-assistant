@@ -1,18 +1,22 @@
-from openai.types.responses import ResponseInputParam
+from uuid import UUID, uuid4
+
 from pydantic import BaseModel, Field
 
-from app.dto.tools.ToolExecutionCount import ToolExecutionCount
-from app.dto.tools.ToolExecutionMetric import ToolExecutionMetrics
+from app.dto.events.OperationContext import OperationContext
+from app.dto.metrics.TimeDistribution import TimeDistribution
+from app.dto.metrics.TokenUsage import TokenUsage
+from app.dto.metrics.ToolExecutionCount import ToolExecutionCount
+from app.dto.metrics.ToolExecutionMetric import ToolExecutionMetrics
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
-from app.models.agents.TimeDistribution import TimeDistribution
-from app.models.TokenUsage import TokenUsage
 
 """
-Keep the state for a single agent run.
+Keep the execution state for an agent run.
 
-- input_items: Ordered model inputs, replayed output items, and tool results.
-- iteration: One-based index of the current model call.
+- iteration: Number of research and synthesis calls. Starts at zero.
+- execution_id: Identifier for the execution, supplied by the service for persisted runs.
+- step_sequence: Last assigned operation sequence within this execution.
+- context_compressions: Number of summary invocations attempted during the run.
 - usage: Running token totals, or None until a response reports usage.
 - tool_calls_count: Number of tool calls executed in this run.
 - tool_call_history: Execution count for each tool fingerprint in this run.
@@ -21,15 +25,16 @@ Keep the state for a single agent run.
 - execution_times and total_time: Timing for this run, in seconds.
 - tool_execution_count and tool_executions: Observed outcomes and their counts.
 """
-class AgentState(BaseModel):
+class ExecutionState(BaseModel):
 
-    input_items: ResponseInputParam = Field(
-        default_factory=list
-    )
-
-    iteration: int = 1
+    iteration: int = 0
     usage: TokenUsage | None = None
     tool_calls_count: int = 0
+    context_compressions: int = 0
+
+    execution_id: UUID = Field(default_factory=uuid4)
+    step_sequence: int = 0
+
     status: AgentStatus = AgentStatus.EXECUTION
     termination_reason: AgentTerminationReason | None = None
 
@@ -94,4 +99,20 @@ class AgentState(BaseModel):
 
         self.execution_times.calculate_overhead(
             total_time
+        )
+
+    """
+    Assign the next execution-wide sequence when an operation starts.
+    """
+    def next_sequence(self) -> int:
+        self.step_sequence += 1
+        return self.step_sequence
+
+    def create_operation_context(self) -> OperationContext:
+
+        return OperationContext(
+            execution_id=self.execution_id,
+            iteration=self.iteration,
+            step_id=uuid4(),
+            sequence=self.next_sequence(),
         )

@@ -1,8 +1,15 @@
-from pydantic import BaseModel, Field
+from uuid import UUID
+
+from pydantic import AliasChoices, BaseModel, Field
 
 """
-DTO class to communicate from thje API to the LLMClient. It contains a single field:
-- message: A string representing the message to be sent to the LLM (Language Model).
+Carry the user message and optionally identify an existing research session.
 """
 class AgentRequest(BaseModel):
+
     message: str = Field(min_length=1)
+
+    session_id: UUID | None = Field(
+        default=None,
+        validation_alias=AliasChoices("session_id", "sessionId"),
+    )

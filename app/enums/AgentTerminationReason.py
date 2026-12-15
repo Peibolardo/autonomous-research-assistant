@@ -11,6 +11,7 @@ class AgentTerminationReason(StrEnum):
     TOOL_CALL_LIMIT = "tool_call_limit"
     TOKEN_LIMIT = "token_limit"
     TIMEOUT = "timeout"
+    CANCELLED = "cancelled"
 
     REPEATED_TOOL_CALLS = "repeated_tool_calls"
     RECOVERY_LIMIT = "recovery_limit"
