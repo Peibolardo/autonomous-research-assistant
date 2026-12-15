@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID
+import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -28,6 +29,8 @@ Coordinate execution persistence without retaining a session between lifecycle o
 """
 class AgentExecutionService:
 
+    logger = logging.getLogger(__name__)
+
     """
     Use the shared factory to scope each lifecycle transaction and history query.
     """
@@ -48,6 +51,9 @@ class AgentExecutionService:
                 model=model,
                 status=ExecutionStatus.RUNNING.value,
             )
+
+            self.logger.info("Started execution set status to %s", execution.status)
+
             AgentExecutionRepository(db).save(execution)
             await db.flush()
             execution_id = execution.id
