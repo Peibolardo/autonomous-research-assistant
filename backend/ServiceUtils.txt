@@ -11,3 +11,13 @@ ruff format --      check .	Verify formatting.
 ruff format .	    Apply formatting.
 
 uv run python -m mypy
+
+To start the container postgre and FastAPI
+
+docker compose --env-file backend/.env up -d
+
+docker logs -f ara-backend
+
+To go into the container to execute commands
+
+docker exec -it ara-backend bash
