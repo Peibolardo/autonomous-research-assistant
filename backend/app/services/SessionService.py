@@ -120,6 +120,8 @@ class SessionService:
         response: AgentResponse,
         artifacts: list[ArtifactDTO],
     ) -> None:
+
+        # Check if the services are initialized
         if self.summary_service is None or self.artifact_service is None:
             return
 
@@ -128,15 +130,19 @@ class SessionService:
             try:
                 session = await self.get_session(session_id)
                 new_artifacts: list[dict[str, str]] = []
+
                 for artifact in artifacts:
                     try:
                         content = await self.artifact_service.read_artifact_content(artifact)
+
                     except (ArtifactFileNotFoundError, OSError, UnicodeError):
                         self.logger.warning(
                             "Skipping unreadable session summary artifact | session_id=%s",
                             session_id,
                         )
+
                         continue
+
                     new_artifacts.append({
                         "filename": artifact.filename,
                         "reference": artifact.file_path,
@@ -164,7 +170,9 @@ class SessionService:
 
                 async with self.session_factory.begin() as db:
                     updated = await SessionRepository(db).update_summary(session_id, summary)
+
                     if not updated:
                         raise SessionNotFoundError("Session not found.")
+                    
             except Exception:
                 self.logger.exception("Session summary update failed | session_id=%s", session_id)

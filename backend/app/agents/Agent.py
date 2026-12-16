@@ -663,7 +663,7 @@ class Agent:
         # The placeholder includes the summary prefix. Reserve space for its generated text.
         next_input_tokens = (
             self.token_estimator.estimate_request_tokens(self.model_config.system_prompt, next_context, tools)
-            + self.agent_config.summary_max_output_tokens
+            + self.agent_config.execution_summary_max_output_tokens
         )
 
         min_output_tokens = self.agent_config.min_output_tokens
@@ -691,7 +691,7 @@ class Agent:
 
         available_output_tokens = min(
             available_output_tokens,
-            self.agent_config.summary_max_output_tokens,
+            self.agent_config.execution_summary_max_output_tokens,
         )
 
         # Skip compression when the invocation cannot meet the output minimum.

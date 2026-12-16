@@ -13,7 +13,7 @@ Configure the execution limits for each agent run.
 - synthesis_token_budget: Token reserve used to decide when to switch to final synthesis.
 - min_output_tokens: Minimum output allocation required before invoking the model.
 - input_safety_margin: Extra tokens reserved on top of each input estimate.
-- summary_max_output_tokens: Maximum output per research summary.
+- execution_summary_max_output_tokens: Maximum output per execution research summary.
 - context_compression_threshold: Unsummarized token estimate that permits preventive compression.
 - recent_iterations_to_preserve: Number of recent iteration batches protected from compression.
 - max_context_compressions: Maximum compression attempts per run, including recovery.
@@ -35,7 +35,7 @@ class AgentConfig(BaseSettings):
     min_output_tokens: int = Field(default=1024, gt=0)
     input_safety_margin: int = Field(default=2000, ge=0)
 
-    summary_max_output_tokens: int = 2000
+    execution_summary_max_output_tokens: int = 2000
     context_compression_threshold: int = 15000
     recent_iterations_to_preserve: int = Field(default=1, ge=0)
     max_context_compressions: int = 3

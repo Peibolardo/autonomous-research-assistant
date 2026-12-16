@@ -1,0 +1,4 @@
+class ResearchEvidence(BaseModel):
+    url: str
+    title: str | None = None
+    content: str

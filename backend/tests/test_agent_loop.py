@@ -599,7 +599,7 @@ def test_compression_reserves_next_research_invocation(
     agent.capabilities = agent.capabilities.model_copy(update={"context_window": context_window})
     monkeypatch.setattr(agent.agent_config, "max_total_tokens", remaining_budget + 60 + 40)
     monkeypatch.setattr(agent.agent_config, "min_output_tokens", 20)
-    monkeypatch.setattr(agent.agent_config, "summary_max_output_tokens", 30)
+    monkeypatch.setattr(agent.agent_config, "execution_summary_max_output_tokens", 30)
 
     research = ResearchState(
         request_message="Research question", summary="Prior summary to replace",
@@ -675,7 +675,7 @@ def compression_agent(
         tool_executor=app.state.tool_executor,
     )
     monkeypatch.setattr(agent.agent_config, "min_output_tokens", 20)
-    monkeypatch.setattr(agent.agent_config, "summary_max_output_tokens", 30)
+    monkeypatch.setattr(agent.agent_config, "execution_summary_max_output_tokens", 30)
     return agent, client
 
 
