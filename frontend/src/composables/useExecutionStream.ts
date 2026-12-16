@@ -1,7 +1,12 @@
+import type ExecutionEvent from '../interfaces/ExecutionEvent.js'
+import type { OperationEvent } from '../interfaces/ExecutionEvent.js'
+import type ExecutionStep from '../interfaces/ExecutionStep.js'
+import type { TimelineStep } from '../interfaces/Workspace.js'
+
 /**
  * Read POST-based SSE until the server emits a terminal event.
  */
-export async function readExecutionStream(response, onEvent) {
+export async function readExecutionStream(response: Response, onEvent: (event: ExecutionEvent) => void): Promise<void> {
     if (!response.body) {
         throw new Error('The server did not return a readable execution stream.')
     }
@@ -27,7 +32,8 @@ export async function readExecutionStream(response, onEvent) {
 
                 if (!event || !data) continue
 
-                onEvent(event, JSON.parse(data))
+                const payload = JSON.parse(data) as ExecutionEvent
+                onEvent(payload)
 
                 if (event === 'done' || event === 'error') return
             }
@@ -45,28 +51,30 @@ export async function readExecutionStream(response, onEvent) {
 /**
  * Map completed historical steps to the same fields used by live operations.
  */
-export function toTimelineStep(step) {
+export function toTimelineStep(step: ExecutionStep): TimelineStep {
+    const { tool_name, tool_call_id } = step.input_data ?? {}
+    const { error_code, reduced_context_tokens } = step.output_data ?? {}
+
     return {
         ...step,
-        tool_name: step.input_data?.tool_name,
-        tool_call_id: step.input_data?.tool_call_id,
-        error_code: step.output_data?.error_code,
-        reduced_context_tokens: step.output_data?.reduced_context_tokens,
+        tool_name: typeof tool_name === 'string' ? tool_name : undefined,
+        tool_call_id: typeof tool_call_id === 'string' ? tool_call_id : undefined,
+        error_code: typeof error_code === 'string' ? error_code : undefined,
+        reduced_context_tokens: typeof reduced_context_tokens === 'number' ? reduced_context_tokens : undefined,
     }
 }
 
 /**
  * Merge a start and its eventual outcome using their shared step ID.
  */
-export function recordOperation(operations, event, payload) {
+export function recordOperation(operations: Record<string, TimelineStep>, payload: OperationEvent): void {
     const previous = operations[payload.step_id]
-    const starting = event.endsWith('_started')
 
     operations[payload.step_id] = {
         ...previous,
         ...payload,
-        step_type: payload.step_type ?? previous?.step_type ?? 'tool_execution',
-        status: payload.status ?? 'running',
-        started_at: starting ? payload.timestamp : payload.started_at,
+        step_type: 'step_type' in payload ? payload.step_type : previous?.step_type ?? 'tool_execution',
+        status: 'status' in payload ? payload.status : 'running',
+        started_at: 'started_at' in payload ? payload.started_at : payload.timestamp,
     }
 }

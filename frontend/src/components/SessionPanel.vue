@@ -1,15 +1,20 @@
-<script setup>
+<script setup lang="ts">
 import { formatDate } from '@/components/workspaceFormat'
+import type { SessionListItem } from '@/interfaces/Workspace'
 
-defineProps({
-    sessions: { type: Array, required: true },
-    activeSessionId: { type: String, default: null },
-    loading: Boolean,
-    locked: Boolean,
-    error: { type: String, default: '' },
-})
+withDefaults(defineProps<{
+    sessions: SessionListItem[]
+    activeSessionId?: string | null
+    loading?: boolean
+    locked?: boolean
+    error?: string
+}>(), { activeSessionId: null, error: '' })
 
-defineEmits(['select', 'new-session', 'retry'])
+defineEmits<{
+    select: [sessionId: string]
+    'new-session': []
+    retry: []
+}>()
 </script>
 
 <template>

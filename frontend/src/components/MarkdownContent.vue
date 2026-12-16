@@ -1,8 +1,8 @@
-<script setup>
+<script setup lang="ts">
 import MarkdownIt from 'markdown-it'
 import { computed } from 'vue'
 
-const props = defineProps({ markdown: { type: String, required: true } })
+const props = defineProps<{ markdown: string }>()
 
 // Model output can contain untrusted HTML, URLs and external images.
 const renderer = new MarkdownIt({ html: false, linkify: true }).disable('image')

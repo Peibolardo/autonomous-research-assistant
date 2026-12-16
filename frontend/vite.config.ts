@@ -7,7 +7,7 @@ export default defineConfig(({ mode }) => {
     const proxy = {
         '/api': {
             target: env.ARA_BACKEND_TARGET || 'http://127.0.0.1:8000',
-            rewrite: path => path.replace(/^\/api\b/, ''),
+            rewrite: (path: string): string => path.replace(/^\/api\b/, ''),
         },
     }
 

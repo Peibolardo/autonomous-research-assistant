@@ -1,11 +1,13 @@
 import { computed, ref, watch } from 'vue'
+import type { Ref } from 'vue'
 
-import { useResearchStore } from '@/stores/researchStore'
+import type { WorkspaceArtifact } from '@/interfaces/Workspace'
+import { useArtifactStore } from '@/stores/artifactStore'
 
-export function useArtifactPreview(artifacts, activeExecutionId) {
+export function useArtifactPreview(artifacts: Ref<WorkspaceArtifact[]>, activeExecutionId: Ref<string | null>) {
 
-    const researchStore = useResearchStore()
-    const activeKey = ref(null)
+    const artifactStore = useArtifactStore()
+    const activeKey = ref<string | null>(null)
     const content = ref('')
     const error = ref('')
     const loading = ref(false)
@@ -15,7 +17,7 @@ export function useArtifactPreview(artifacts, activeExecutionId) {
     /**
      * Match a live artifact to the same artifact once the backend assigns its ID.
      */
-    function artifactKey(artifact) {
+    function artifactKey(artifact: WorkspaceArtifact): string {
         return `${artifact.executionId}:${artifact.file_path}`
     }
 
@@ -26,7 +28,7 @@ export function useArtifactPreview(artifacts, activeExecutionId) {
     /**
      * Default to a report from the selected execution when one exists.
      */
-    function selectDefaultArtifact() {
+    function selectDefaultArtifact(): void {
         const artifact = artifacts.value.find(item => item.executionId === activeExecutionId.value)
             ?? artifacts.value[0]
         activeKey.value = artifact ? artifactKey(artifact) : null
@@ -35,7 +37,7 @@ export function useArtifactPreview(artifacts, activeExecutionId) {
     /**
      * Select a report from the sidebar list.
      */
-    function selectArtifact(artifact) {
+    function selectArtifact(artifact: WorkspaceArtifact): void {
         manuallySelected = true
         activeKey.value = artifactKey(artifact)
     }
@@ -43,7 +45,7 @@ export function useArtifactPreview(artifacts, activeExecutionId) {
     /**
      * Load the chosen Markdown without displaying a response from an earlier selection.
      */
-    async function loadContent() {
+    async function loadContent(): Promise<void> {
         const requestId = ++previewRequest
         const artifact = activeArtifact.value
         content.value = ''
@@ -54,10 +56,10 @@ export function useArtifactPreview(artifacts, activeExecutionId) {
         loading.value = true
 
         try {
-            const markdown = await researchStore.getArtifactContent(artifact.id)
+            const markdown = await artifactStore.getArtifactContent(artifact.id)
             if (requestId === previewRequest) content.value = markdown
         } catch (failure) {
-            if (requestId === previewRequest) error.value = failure.message
+            if (requestId === previewRequest) error.value = failure instanceof Error ? failure.message : String(failure)
         } finally {
             if (requestId === previewRequest) loading.value = false
         }
@@ -80,7 +82,7 @@ export function useArtifactPreview(artifacts, activeExecutionId) {
         artifactKey,
         selectArtifact,
         loadContent,
-        getArtifactUrl: researchStore.getArtifactUrl,
+        getArtifactUrl: artifactStore.getArtifactUrl,
     }
 
 }

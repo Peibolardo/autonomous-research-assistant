@@ -234,6 +234,7 @@ Open `http://localhost:5173`. Type a request to start a session, or select a sav
 Vite forwards `/api` requests to FastAPI at `http://127.0.0.1:8000`. Copy `frontend/.env.example` to `frontend/.env` to change `ARA_BACKEND_TARGET` for local development and preview. `VITE_BACKEND_URL` controls the browser-facing API base path and defaults to `/api`.
 
 ```bash
+pnpm type-check
 pnpm test
 pnpm build
 pnpm preview

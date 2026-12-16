@@ -4,8 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "test": "node --test",
+    "build": "pnpm type-check && vite build",
+    "type-check": "vue-tsc --build",
+    "test": "tsc -p tsconfig.test.json && node --test build/stream-tests/tests/executionStream.test.js",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -14,7 +15,13 @@
     "vue": "^3.5.30"
   },
   "devDependencies": {
+    "@tsconfig/node22": "^22.0.8",
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^22.20.8",
     "@vitejs/plugin-vue": "^6.0.5",
-    "vite": "^8.0.0"
+    "@vue/tsconfig": "^0.9.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.0.0",
+    "vue-tsc": "^3.4.1"
   }
 }

@@ -1,15 +1,16 @@
-<script setup>
+<script setup lang="ts">
 import { toRefs } from 'vue'
 
 import MarkdownContent from '@/components/MarkdownContent.vue'
 import { formatArtifactName } from '@/components/workspaceFormat'
 import { useArtifactPreview } from '@/composables/useArtifactPreview'
+import type { WorkspaceArtifact } from '@/interfaces/Workspace'
 
-const props = defineProps({
-    artifacts: { type: Array, required: true },
-    activeExecutionId: { type: String, default: null },
-    error: { type: String, default: '' },
-})
+const props = withDefaults(defineProps<{
+    artifacts: WorkspaceArtifact[]
+    activeExecutionId?: string | null
+    error?: string
+}>(), { activeExecutionId: null, error: '' })
 
 const { artifacts, activeExecutionId } = toRefs(props)
 const {

@@ -1,23 +1,29 @@
-<script setup>
+<script setup lang="ts">
 import ExecutionTimeline from '@/components/ExecutionTimeline.vue'
 import MarkdownContent from '@/components/MarkdownContent.vue'
 import { formatDate, formatDuration, formatLabel, formatNumber } from '@/components/workspaceFormat'
+import type AgentExecution from '@/interfaces/AgentExecution'
+import type { RunArtifact, SessionListItem, WorkspaceRun } from '@/interfaces/Workspace'
 
-defineProps({
-    session: { type: Object, default: null },
-    executions: { type: Array, required: true },
-    activeExecutionId: { type: String, default: null },
-    run: { type: Object, default: null },
-    artifacts: { type: Array, required: true },
-    loadingHistory: Boolean,
-    loadingRun: Boolean,
-    running: Boolean,
-    historyError: { type: String, default: '' },
-    runError: { type: String, default: '' },
-})
+withDefaults(defineProps<{
+    session?: SessionListItem | null
+    executions: AgentExecution[]
+    activeExecutionId?: string | null
+    run?: WorkspaceRun | null
+    artifacts: RunArtifact[]
+    loadingHistory?: boolean
+    loadingRun?: boolean
+    running?: boolean
+    historyError?: string
+    runError?: string
+}>(), { session: null, activeExecutionId: null, run: null, historyError: '', runError: '' })
 
-const draft = defineModel('draft', { type: String, required: true })
-defineEmits(['select', 'submit', 'stop'])
+const draft = defineModel<string>('draft', { required: true })
+defineEmits<{
+    select: [execution: AgentExecution]
+    submit: []
+    stop: []
+}>()
 </script>
 
 <template>

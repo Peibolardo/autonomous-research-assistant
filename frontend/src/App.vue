@@ -1,4 +1,4 @@
-<script setup>
+<script setup lang="ts">
 import ResearchWorkspace from '@/components/ResearchWorkspace.vue'
 </script>
 

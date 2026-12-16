@@ -1,16 +1,25 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import { readExecutionStream, recordOperation, toTimelineStep } from '@/composables/useExecutionStream'
-import { useResearchStore } from '@/stores/researchStore'
+import type AgentExecution from '@/interfaces/AgentExecution'
+import type ExecutionEvent from '@/interfaces/ExecutionEvent'
+import type { SessionListItem, WorkspaceArtifact, WorkspaceRun } from '@/interfaces/Workspace'
+import { useAgentStore } from '@/stores/agentStore'
+import { useArtifactStore } from '@/stores/artifactStore'
+import { useExecutionStore } from '@/stores/executionStore'
+import { useSessionStore } from '@/stores/sessionStore'
 
 export function useResearchWorkspace() {
 
-    const researchStore = useResearchStore()
-    const sessions = ref([])
-    const executions = ref([])
-    const artifacts = ref([])
-    const currentRun = ref(null)
-    const activeExecutionId = ref(null)
+    const agentStore = useAgentStore()
+    const artifactStore = useArtifactStore()
+    const executionStore = useExecutionStore()
+    const sessionStore = useSessionStore()
+    const sessions = ref<SessionListItem[]>([])
+    const executions = ref<AgentExecution[]>([])
+    const artifacts = ref<WorkspaceArtifact[]>([])
+    const currentRun = ref<WorkspaceRun | null>(null)
+    const activeExecutionId = ref<string | null>(null)
     const draft = ref('')
     const loadingSessions = ref(false)
     const loadingHistory = ref(false)
@@ -20,26 +29,26 @@ export function useResearchWorkspace() {
     const historyError = ref('')
     const runError = ref('')
     const artifactError = ref('')
-    let controller
+    let controller: AbortController | undefined
     let historyRequest = 0
     let executionRequest = 0
 
     const activeSession = computed(() => sessions.value.find(
-        session => session.id === researchStore.activeSessionId,
+        session => session.id === sessionStore.activeSessionId,
     ))
-    const activeSessionId = computed(() => researchStore.activeSessionId)
+    const activeSessionId = computed(() => sessionStore.activeSessionId)
 
     /**
      * Refresh the sidebar independently of execution and artifact details.
      */
-    async function loadSessions() {
+    async function loadSessions(): Promise<void> {
         loadingSessions.value = true
         sessionError.value = ''
 
         try {
-            sessions.value = await researchStore.getSessions()
+            sessions.value = await sessionStore.getSessions()
         } catch (error) {
-            sessionError.value = error.message
+            sessionError.value = error instanceof Error ? error.message : String(error)
         } finally {
             loadingSessions.value = false
         }
@@ -48,7 +57,7 @@ export function useResearchWorkspace() {
     /**
      * Open an existing session and select its most recent execution.
      */
-    async function selectSession(sessionId) {
+    async function selectSession(sessionId: string): Promise<void> {
         if (running.value) return
 
         resetWorkspace(sessionId)
@@ -56,13 +65,13 @@ export function useResearchWorkspace() {
         loadingHistory.value = true
 
         try {
-            const history = await researchStore.getSessionExecutions(sessionId)
+            const history = await sessionStore.getSessionExecutions(sessionId)
 
             if (requestId !== historyRequest) return
             executions.value = history
             if (history.length) await selectExecution(history[0])
         } catch (error) {
-            if (requestId === historyRequest) historyError.value = error.message
+            if (requestId === historyRequest) historyError.value = error instanceof Error ? error.message : String(error)
         } finally {
             if (requestId === historyRequest) loadingHistory.value = false
         }
@@ -73,7 +82,7 @@ export function useResearchWorkspace() {
     /**
      * Load the selected execution without letting an earlier selection replace it.
      */
-    async function selectExecution(execution) {
+    async function selectExecution(execution: AgentExecution): Promise<void> {
         if (running.value) return
 
         const requestId = ++executionRequest
@@ -84,8 +93,8 @@ export function useResearchWorkspace() {
 
         try {
             const [detail, steps] = await Promise.all([
-                researchStore.getExecution(execution.id),
-                researchStore.getExecutionSteps(execution.id),
+                executionStore.getExecution(execution.id),
+                executionStore.getExecutionSteps(execution.id),
             ])
 
             if (requestId !== executionRequest) return
@@ -95,7 +104,7 @@ export function useResearchWorkspace() {
                 observedIterations: [],
             }
         } catch (error) {
-            if (requestId === executionRequest) runError.value = error.message
+            if (requestId === executionRequest) runError.value = error instanceof Error ? error.message : String(error)
         } finally {
             if (requestId === executionRequest) loadingExecution.value = false
         }
@@ -104,11 +113,11 @@ export function useResearchWorkspace() {
     /**
      * Discover documents for every run in the current session.
      */
-    async function loadArtifacts(executionIds) {
+    async function loadArtifacts(executionIds: string[]): Promise<void> {
         const requestId = historyRequest
         artifactError.value = ''
         const results = await Promise.allSettled(
-            executionIds.map(id => researchStore.getExecutionArtifacts(id)),
+            executionIds.map(id => artifactStore.getExecutionArtifacts(id)),
         )
 
         if (requestId !== historyRequest) return
@@ -137,10 +146,10 @@ export function useResearchWorkspace() {
     /**
      * Reset local selection. The first request will create a new backend session.
      */
-    function resetWorkspace(sessionId = null) {
+    function resetWorkspace(sessionId: string | null = null): void {
         historyRequest++
         executionRequest++
-        researchStore.activeSessionId = sessionId
+        sessionStore.activeSessionId = sessionId
         executions.value = []
         artifacts.value = []
         currentRun.value = null
@@ -156,15 +165,17 @@ export function useResearchWorkspace() {
     /**
      * Match live operation events and retain the result until the user changes runs.
      */
-    function applyEvent(event, payload) {
+    function applyEvent(payload: ExecutionEvent): void {
         const run = currentRun.value
 
-        switch (event) {
+        if (!run) return
+
+        switch (payload.type) {
             case 'metadata':
                 run.id = payload.execution_id
                 run.created_at = payload.timestamp
                 activeExecutionId.value = run.id
-                researchStore.activeSessionId = payload.session_id
+                sessionStore.activeSessionId = payload.session_id
                 if (!sessions.value.some(session => session.id === payload.session_id)) {
                     sessions.value.unshift({
                         id: payload.session_id,
@@ -185,12 +196,12 @@ export function useResearchWorkspace() {
             case 'tool_completed':
             case 'tool_error':
             case 'context_compressed':
-                recordOperation(run.operations, event, payload)
+                recordOperation(run.operations, payload)
                 break
             case 'artifact_created':
                 artifacts.value.push({
                     ...payload.artifact,
-                    executionId: run.id,
+                    executionId: payload.execution_id,
                     operationId: payload.operation_id,
                 })
                 break
@@ -216,7 +227,7 @@ export function useResearchWorkspace() {
     /**
      * Start a run in the current session and reconcile it with persisted data after SSE.
      */
-    async function submitResearch() {
+    async function submitResearch(): Promise<void> {
         const message = draft.value.trim()
         if (!message || running.value) return
 
@@ -230,27 +241,28 @@ export function useResearchWorkspace() {
             operations: {},
             observedIterations: [],
         }
+        const run = currentRun.value
         runError.value = ''
         running.value = true
         draft.value = ''
         controller = new AbortController()
 
         try {
-            const response = await researchStore.runResearch(
-                message, researchStore.activeSessionId, controller.signal,
+            const response = await agentStore.runResearch(
+                { message, session_id: sessionStore.activeSessionId }, controller.signal,
             )
             await readExecutionStream(response, applyEvent)
         } catch (error) {
-            if (error.name === 'AbortError') {
+            if ((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError') {
                 // A server-side cancellation can be persisted after the connection closes.
-                currentRun.value.status = 'disconnected'
+                run.status = 'disconnected'
                 runError.value = 'Disconnected from the run. Open the saved execution to check its outcome.'
             } else {
-                currentRun.value.status = currentRun.value.id ? 'disconnected' : 'failed'
-                runError.value = error.message
+                run.status = run.id ? 'disconnected' : 'failed'
+                runError.value = error instanceof Error ? error.message : String(error)
             }
 
-            if (!currentRun.value.id) draft.value = message
+            if (!run.id) draft.value = message
         } finally {
             controller = undefined
             await refreshRunHistory()
@@ -261,14 +273,14 @@ export function useResearchWorkspace() {
     /**
      * Replace live artifact metadata with the IDs available after the execution commits.
      */
-    async function refreshRunHistory() {
-        const sessionId = researchStore.activeSessionId
-        const executionId = currentRun.value.id
+    async function refreshRunHistory(): Promise<void> {
+        const sessionId = sessionStore.activeSessionId
+        const executionId = currentRun.value?.id
         if (!sessionId || !executionId) return
 
-        const refreshHistory = async () => {
+        const refreshHistory = async (): Promise<void> => {
             try {
-                executions.value = await researchStore.getSessionExecutions(sessionId)
+                executions.value = await sessionStore.getSessionExecutions(sessionId)
             } catch {
                 historyError.value = 'Execution history could not be refreshed.'
             }
@@ -280,7 +292,7 @@ export function useResearchWorkspace() {
     /**
      * Close the stream and allow the server to handle the disconnected request.
      */
-    function stopResearch() {
+    function stopResearch(): void {
         controller?.abort()
     }
 

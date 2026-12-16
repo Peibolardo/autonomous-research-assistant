@@ -1,14 +1,15 @@
-<script setup>
+<script setup lang="ts">
 import { computed } from 'vue'
 
 import { formatArtifactName, formatDuration, formatLabel, formatNumber } from '@/components/workspaceFormat'
+import type { RunArtifact, TimelineStep } from '@/interfaces/Workspace'
 
-const props = defineProps({
-    operations: { type: Object, required: true },
-    iterations: { type: Array, required: true },
-    artifacts: { type: Array, required: true },
-    waiting: Boolean,
-})
+const props = defineProps<{
+    operations: Record<string, TimelineStep>
+    iterations: number[]
+    artifacts: RunArtifact[]
+    waiting?: boolean
+}>()
 
 const stepNames = {
     llm_invocation: 'Model invocation',
@@ -18,10 +19,12 @@ const stepNames = {
 }
 
 const operationArtifacts = computed(() => {
-    const groups = new Map()
+    const groups = new Map<string, RunArtifact[]>()
     for (const artifact of props.artifacts) {
-        if (!groups.has(artifact.operationId)) groups.set(artifact.operationId, [])
-        groups.get(artifact.operationId).push(artifact)
+        if (!artifact.operationId) continue
+        const reports = groups.get(artifact.operationId) ?? []
+        reports.push(artifact)
+        groups.set(artifact.operationId, reports)
     }
     return groups
 })
@@ -30,12 +33,13 @@ const unlinkedArtifacts = computed(() => props.artifacts.filter(
 ))
 
 const groups = computed(() => {
-    const iterations = new Map(props.iterations.map(iteration => [iteration, []]))
+    const iterations = new Map<number, TimelineStep[]>(props.iterations.map(iteration => [iteration, []]))
     const steps = Object.values(props.operations).sort((left, right) => left.sequence - right.sequence)
 
     for (const step of steps) {
-        if (!iterations.has(step.iteration)) iterations.set(step.iteration, [])
-        iterations.get(step.iteration).push(step)
+        const group = iterations.get(step.iteration) ?? []
+        group.push(step)
+        iterations.set(step.iteration, group)
     }
 
     return [...iterations].sort(([left], [right]) => left - right)

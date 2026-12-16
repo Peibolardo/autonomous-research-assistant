@@ -14,10 +14,10 @@ The desktop layout follows the original three-column wireframe. Execution metric
 
 ## Architecture
 
-The frontend uses Vue 3, Vite, Pinia, JavaScript, and pnpm. Its stores and composables follow PKB conventions for setup stores, named functions, explicit returns, and brief documentation comments above function declarations.
+The frontend uses Vue 3, Vite, Pinia, TypeScript, and pnpm. Its stores and composables follow PKB conventions for setup stores, named functions, explicit returns, and brief documentation comments above function declarations.
 
-- The Pinia store calls FastAPI with `fetch`, handles HTTP errors, and returns JSON, report text, or the execution stream. [Research store](../frontend/src/stores/researchStore.js)
-- The workspace composable coordinates session selection, live runs, and saved history. The SSE reader handles frames split across network reads and matches an operation's start and outcome by step ID. Saved steps use the same timeline component. [Workspace composable](../frontend/src/composables/useResearchWorkspace.js) · [SSE reader](../frontend/src/composables/useExecutionStream.js)
+- The agent, session, execution, and artifact stores call FastAPI with `fetch` and share HTTP error handling. Store methods return typed DTOs, report text, or the execution stream. [Stores](../frontend/src/stores) · [API interfaces](../frontend/src/interfaces)
+- The workspace composable coordinates session selection, live runs, and saved history. The SSE reader handles frames split across network reads and matches an operation's start and outcome by step ID. Saved steps use the same timeline component. [Workspace composable](../frontend/src/composables/useResearchWorkspace.ts) · [SSE reader](../frontend/src/composables/useExecutionStream.ts)
 - Vue components render the workspace and handle user interactions. Markdown is parsed with markdown-it with raw HTML disabled. [Workspace component](../frontend/src/components/ResearchWorkspace.vue) · [Markdown component](../frontend/src/components/MarkdownContent.vue)
 
 ## Backend integration
@@ -46,6 +46,6 @@ pnpm dev
 
 Open `http://localhost:5173`. Vite forwards `/api` to FastAPI at `http://127.0.0.1:8000` by default. Set `ARA_BACKEND_TARGET` to change the Vite proxy target or `VITE_BACKEND_URL` to change the browser-facing API base path. For production, the reverse proxy must forward the SSE response without buffering. [Frontend environment example](../frontend/.env.example)
 
-- The frozen pnpm install and production build passed.
-- Three stream tests passed, covering split UTF-8 data and event frames, interrupted streams, and matching live operations with persisted steps. [Stream tests](../frontend/tests/executionStream.test.js)
+- Run `pnpm type-check` to check the Vue scripts and TypeScript configuration. `pnpm build` runs the same check before building.
+- Three stream tests passed, covering split UTF-8 data and event frames, interrupted streams, and matching live operations with persisted steps. [Stream tests](../frontend/tests/executionStream.test.ts)
 - Chrome checks covered live execution, a follow-up in the same session, saved history after reload, report selection, Markdown rendering, downloads, and mobile layout. The checks used FastAPI and PostgreSQL with a mocked OpenAI provider.
