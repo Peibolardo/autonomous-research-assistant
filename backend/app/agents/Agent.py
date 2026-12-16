@@ -239,11 +239,15 @@ class Agent:
             # Use synthesis when the tool-enabled invocation cannot meet the output minimum.
             if available_output_tokens < self.agent_config.min_output_tokens:
 
-                self.logger.warning(
-                    "Insufficient execution token budget | remaining=%d | available_output=%d",
-                    remaining_budget,
-                    available_output_tokens,
-                )
+                # Condition to check if the doc was generated but no more tokens for a evaluation or compression
+                if state.research.generated_document_ids:
+
+                    state.execution.status = AgentStatus.COMPLETED
+                    state.execution.termination_reason = AgentTerminationReason.ARTIFACT_COMPLETION
+
+                    return response
+
+                self.logger.warning("Insufficient execution token budget | remaining=%d | available_output=%d", remaining_budget,available_output_tokens)
 
                 return await self._synthesize(
                     state,
@@ -407,6 +411,8 @@ class Agent:
 
             # Store the completed iteration before checking the active context size.
             state.research.register_iteration(iteration_items, self.agent_config.recent_iterations_to_preserve)
+
+
 
             unsummarized_tokens = self.token_estimator.estimate_input_items_tokens(state.research.get_unsummarized_items())
 

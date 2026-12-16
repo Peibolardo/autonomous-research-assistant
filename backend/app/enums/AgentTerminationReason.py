@@ -6,6 +6,8 @@ Identify why an agent run stopped, including natural completion, limits, and fai
 class AgentTerminationReason(StrEnum):
 
     NATURAL_COMPLETION = "natural_completion"
+    ARTIFACT_COMPLETION = "artifact_completion"
+    EVALUATION_PASSED = "evaluation_passed"
 
     ITERATION_LIMIT = "iteration_limit"
     TOOL_CALL_LIMIT = "tool_call_limit"
