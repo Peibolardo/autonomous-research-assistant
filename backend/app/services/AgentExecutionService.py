@@ -1,7 +1,7 @@
+import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID
-import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 

@@ -25,7 +25,9 @@ from app.state.ExecutionState import ExecutionState
 from app.tools.implementations.document_generator.DocumentGeneratorResult import (
     DocumentGeneratorResult,
 )
-from app.tools.implementations.document_generator.DocumentGeneratorTool import DocumentGeneratorTool
+from app.tools.implementations.document_generator.DocumentGeneratorTool import (
+    DocumentGeneratorTool,
+)
 from app.tools.ToolBatchExecutor import ToolBatchExecutor
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry

@@ -90,7 +90,7 @@ The first tool set is intentionally small and varied:
 - **Calculator** — perform explicit mathematical calculations.
 - **Document Generation** — turn research findings into a structured report.
 
-Web Search and Web Fetch share a Tavily client. Calculator evaluates bounded arithmetic locally. Document Generation saves UTF-8 Markdown under `app/storage/` and returns file metadata. That directory is ignored by Git.
+Web Search and Web Fetch share a Tavily client. Calculator evaluates bounded arithmetic locally. Document Generation saves UTF-8 Markdown under `backend/app/storage/` and returns file metadata. That directory is ignored by Git.
 
 ## 🏗️ Architecture
 
@@ -145,7 +145,7 @@ This approach preserves the modular monolith architecture while enabling interop
 | **Python logging** | Standard library | Centralized application logging |
 | **Docker** | Planned | Reproducible runtime and deployment |
 
-Project dependencies and development tool configurations are managed through `pyproject.toml`. Exact resolved dependency versions are maintained in `uv.lock`, ensuring reproducible development environments.
+Project dependencies and development tool configurations are managed through `backend/pyproject.toml`. Exact resolved dependency versions are maintained in `backend/uv.lock`, ensuring reproducible development environments.
 
 Technologies marked as planned will be introduced progressively throughout the development roadmap.
 
@@ -156,6 +156,7 @@ Technologies marked as planned will be introduced progressively throughout the d
 - Python 3.13
 - uv
 - Git
+- PostgreSQL 17 (Docker Compose for the bundled setup)
 
 ### Installation
 
@@ -166,9 +167,10 @@ git clone https://github.com/Peibolardo/autonomous-research-assistant.git
 cd autonomous-research-assistant
 ```
 
-Install the project dependencies:
+`backend/` is the Python project root. Install its dependencies there.
 
 ```bash
+cd backend
 uv sync --locked
 ```
 
@@ -176,21 +178,27 @@ uv automatically manages the project's isolated virtual environment (`.venv`) an
 
 ### Environment Configuration
 
-Create a local `.env` file in the repository root and supply both provider keys:
+Create `backend/.env` with both provider keys and the database connection settings.
 
 ```dotenv
 OPENAI_API_KEY=your-openai-api-key
 TAVILY_API_KEY=your-tavily-api-key
+POSTGRES_DB=ara
+POSTGRES_USER=ara
+POSTGRES_PASSWORD=your-local-password
+DATABASE_URL=postgresql+asyncpg://ara:your-local-password@127.0.0.1:5434/ara
 ```
 
 Pydantic Settings also accepts optional environment overrides such as `APP_NAME`, `APP_VERSION`, `LOG_LEVEL`, `OPENAI_MODEL`, `SYSTEM_PROMPT`, `MAX_OUTPUT_TOKENS`, and `REASONING_EFFORT`.
 
 ### Running the Application
 
-Start the FastAPI development server:
+From `backend/`, start PostgreSQL with the bundled Compose file, apply the migrations, and launch the FastAPI server.
 
 ```bash
-uv run python -m uvicorn app.main:app --reload
+docker compose --env-file .env -f ../docker-compose.yml up -d
+uv run alembic upgrade head
+uv run python -m uvicorn app.main:app --reload --reload-dir app
 ```
 
 The application is available at `http://localhost:8000`.
@@ -206,10 +214,12 @@ The `--reload` option enables automatic application reloading during development
 Send a research request from Swagger UI or with curl:
 
 ```bash
-curl -X POST http://localhost:8000/agent/run \
+curl -N -X POST http://localhost:8000/agent/run \
   -H 'Content-Type: application/json' \
   -d '{"message":"Find two sources on battery recycling and summarize the findings."}'
 ```
+
+`frontend/` contains the scaffold for the client application. It has no development server or build script yet.
 
 ## 🛠️ Development approach
 
@@ -226,6 +236,8 @@ The goal is to understand the agent-engineering fundamentals, not just to use a 
 ## 🧪 Development & Code Quality
 
 The project incorporates automated testing, linting, formatting and static type checking to maintain code quality, consistency and reliability throughout development.
+
+Run the following backend commands from `backend/`.
 
 ### Automated Testing — pytest
 

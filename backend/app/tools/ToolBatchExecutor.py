@@ -15,7 +15,9 @@ from app.mappers.PersistenceMappers import PersistenceMappers
 from app.tools.implementations.document_generator.DocumentGeneratorResult import (
     DocumentGeneratorResult,
 )
-from app.tools.implementations.document_generator.DocumentGeneratorTool import DocumentGeneratorTool
+from app.tools.implementations.document_generator.DocumentGeneratorTool import (
+    DocumentGeneratorTool,
+)
 from app.tools.ToolExecutor import ToolExecutor
 
 """

@@ -195,7 +195,8 @@ def test_synthesis_serializes_accumulated_wall_time_and_ordered_tool_metrics(
         Mock(side_effect=[0.0, 0.5, 3.0, 5.0, 5.5, 8.0, 9.5, 9.75, 14.0]),
     )
     monkeypatch.setattr(
-        "app.client.OpenAIClient.perf_counter", Mock(side_effect=[1.0, 3.0, 6.0, 8.0, 10.0, 13.0])
+        "app.client.OpenAIClient.perf_counter",
+        Mock(side_effect=[1.0, 3.0, 6.0, 8.0, 10.0, 13.0])
     )
     monkeypatch.setattr(
         "app.tools.ToolExecutor.perf_counter",

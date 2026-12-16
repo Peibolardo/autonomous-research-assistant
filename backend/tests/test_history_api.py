@@ -16,7 +16,9 @@ from app.models.AgentExecution import AgentExecution
 from app.models.Artifact import Artifact
 from app.models.ExecutionStep import ExecutionStep
 from app.models.Session import Session
-from app.tools.implementations.document_generator.DocumentGeneratorTool import DocumentGeneratorTool
+from app.tools.implementations.document_generator.DocumentGeneratorTool import (
+    DocumentGeneratorTool,
+)
 
 SESSION_ID = uuid4()
 EXECUTION_ID = uuid4()
