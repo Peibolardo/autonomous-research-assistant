@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { readExecutionStream, recordOperation, toTimelineStep } from '@/composables/useExecutionStream'
 import type AgentExecution from '@/interfaces/AgentExecution'
 import type ExecutionEvent from '@/interfaces/ExecutionEvent'
+import type SessionUpdate from '@/interfaces/SessionUpdate'
 import type { SessionListItem, WorkspaceArtifact, WorkspaceRun } from '@/interfaces/Workspace'
 import { useAgentStore } from '@/stores/agentStore'
 import { useArtifactStore } from '@/stores/artifactStore'
@@ -52,6 +53,14 @@ export function useResearchWorkspace() {
         } finally {
             loadingSessions.value = false
         }
+    }
+
+    /**
+     * Apply the saved title to the shared session list so both panels reflect the rename.
+     */
+    async function renameSession(sessionId: string, update: SessionUpdate): Promise<void> {
+        const updated = await sessionStore.updateSessionTitle(sessionId, update)
+        sessions.value = sessions.value.map(session => session.id === updated.id ? updated : session)
     }
 
     /**
@@ -317,6 +326,7 @@ export function useResearchWorkspace() {
         runError,
         artifactError,
         loadSessions,
+        renameSession,
         selectSession,
         selectExecution,
         resetWorkspace,

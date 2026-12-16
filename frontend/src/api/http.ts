@@ -13,18 +13,23 @@ export function apiUrl(path: string): string {
 }
 
 /**
- * Fetch a response and surface FastAPI's public error details.
+ * Surface FastAPI's public error details for an unsuccessful response.
  */
-export async function request(path: string, options?: RequestInit): Promise<Response> {
-    const response = await fetch(apiUrl(path), options)
-
+export async function checkResponse(response: Response): Promise<void> {
     if (!response.ok) {
         const payload: HttpErrorBody | null = await response.json().catch(() => null)
         const detail = payload?.error ?? payload?.detail
         const message = Array.isArray(detail) ? detail.map(issue => issue?.msg).join('. ') : detail
         throw new Error(typeof message === 'string' ? message : `Request failed (HTTP ${response.status}).`)
     }
+}
 
+/**
+ * Fetch a response and check its HTTP status.
+ */
+export async function request(path: string, options?: RequestInit): Promise<Response> {
+    const response = await fetch(apiUrl(path), options)
+    await checkResponse(response)
     return response
 }
 

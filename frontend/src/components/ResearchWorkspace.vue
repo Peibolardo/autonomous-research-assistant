@@ -27,6 +27,7 @@ const {
     runError,
     artifactError,
     loadSessions,
+    renameSession,
     selectSession,
     selectExecution,
     resetWorkspace,
@@ -51,6 +52,7 @@ const runArtifacts = computed(() => artifacts.value.flatMap((artifact, reportInd
         <SessionPanel
             id="workspace-sessions"
             :sessions="sessions"
+            :rename-session="renameSession"
             :active-session-id="activeSessionId"
             :loading="loadingSessions"
             :locked="running"

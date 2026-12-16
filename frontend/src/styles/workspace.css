@@ -45,12 +45,14 @@
 body { margin: 0; min-width: 320px; }
 
 button,
+input,
 textarea { font: inherit; }
 
 button,
 a { -webkit-tap-highlight-color: transparent; }
 
 button:focus-visible,
+input:focus-visible,
 textarea:focus-visible,
 a:focus-visible,
 summary:focus-visible {
@@ -209,6 +211,23 @@ h3 { font-size: .88rem; font-weight: 650; }
 .session-link.is-selected,
 .artifact-link.is-selected { background: var(--accent-soft); border-color: var(--selection-outline); }
 .session-title { font-size: .9rem; font-weight: 620; overflow-wrap: anywhere; }
+.session-link:not(:disabled) .session-title { cursor: text; }
+
+.session-title-editor {
+    display: grid;
+    gap: .35rem;
+    min-width: 0;
+}
+
+.session-title-editor input {
+    width: 100%;
+    min-width: 0;
+    padding: .5rem .65rem;
+    border: 1px solid var(--field-outline);
+    border-radius: 9px;
+    background: var(--paper);
+    color: var(--ink);
+}
 .session-link time { color: var(--muted); font-size: .77rem; }
 .artifact-list { gap: 0; }
 
