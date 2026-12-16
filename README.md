@@ -219,7 +219,27 @@ curl -N -X POST http://localhost:8000/agent/run \
   -d '{"message":"Find two sources on battery recycling and summarize the findings."}'
 ```
 
-`frontend/` contains the scaffold for the client application. It has no development server or build script yet.
+### Research workspace
+
+Run the Vue frontend in a second terminal from the repository root. You need Node.js 20.19+ or 22.12+ and pnpm.
+
+```bash
+cd frontend
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Open `http://localhost:5173`. Type a request to start a session, or select a saved session to view its previous executions and reports. The first request creates the session. The execution timeline shows tool status, timing, and errors from the API. Completed runs expose their Markdown reports and downloads in the right panel.
+
+Vite forwards `/api` requests to FastAPI at `http://127.0.0.1:8000`. Copy `frontend/.env.example` to `frontend/.env` to change `ARA_BACKEND_TARGET` for local development and preview. `VITE_BACKEND_URL` controls the browser-facing API base path and defaults to `/api`.
+
+```bash
+pnpm test
+pnpm build
+pnpm preview
+```
+
+Serve the production files from `frontend/dist/` behind a reverse proxy that forwards `/api/*` to FastAPI, strips the prefix, and streams the event response without buffering. Frontend configuration is public. Keep provider keys in `backend/.env`.
 
 ## 🛠️ Development approach
 
