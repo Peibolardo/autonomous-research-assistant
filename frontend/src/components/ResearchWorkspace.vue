@@ -5,6 +5,9 @@ import ArtifactPanel from '@/components/ArtifactPanel.vue'
 import ExecutionPanel from '@/components/ExecutionPanel.vue'
 import SessionPanel from '@/components/SessionPanel.vue'
 import { useResearchWorkspace } from '@/composables/useResearchWorkspace'
+import { useWorkspaceResize } from '@/composables/useWorkspaceResize'
+
+const { workspace, widths, resizing, startResize, moveResize, stopResize, resizeWithKey } = useWorkspaceResize()
 
 const {
     activeSession,
@@ -37,8 +40,16 @@ const runArtifacts = computed(() => artifacts.value.flatMap((artifact, reportInd
 </script>
 
 <template>
-    <main class="workspace">
+    <main
+        ref="workspace"
+        class="workspace"
+        :class="{ 'is-resizing': resizing }"
+        :style="{ '--sessions-width': widths.sessions + 'px', '--reports-width': widths.reports + 'px' }"
+        @pointermove="moveResize"
+        @lostpointercapture="stopResize"
+    >
         <SessionPanel
+            id="workspace-sessions"
             :sessions="sessions"
             :active-session-id="activeSessionId"
             :loading="loadingSessions"
@@ -48,6 +59,20 @@ const runArtifacts = computed(() => artifacts.value.flatMap((artifact, reportInd
             @new-session="resetWorkspace()"
             @retry="loadSessions"
         />
+
+        <div
+            class="panel-divider sessions-divider"
+            role="separator"
+            aria-label="Resize sessions panel"
+            aria-orientation="vertical"
+            aria-controls="workspace-sessions"
+            :aria-valuemin="widths.minSessions"
+            :aria-valuemax="widths.maxSessions"
+            :aria-valuenow="widths.sessions"
+            tabindex="0"
+            @pointerdown="startResize('sessions', $event)"
+            @keydown="resizeWithKey('sessions', $event)"
+        ></div>
 
         <ExecutionPanel
             v-model:draft="draft"
@@ -66,7 +91,22 @@ const runArtifacts = computed(() => artifacts.value.flatMap((artifact, reportInd
             @stop="stopResearch"
         />
 
+        <div
+            class="panel-divider reports-divider"
+            role="separator"
+            aria-label="Resize research reports panel"
+            aria-orientation="vertical"
+            aria-controls="workspace-reports"
+            :aria-valuemin="widths.minReports"
+            :aria-valuemax="widths.maxReports"
+            :aria-valuenow="widths.reports"
+            tabindex="0"
+            @pointerdown="startResize('reports', $event)"
+            @keydown="resizeWithKey('reports', $event)"
+        ></div>
+
         <ArtifactPanel
+            id="workspace-reports"
             :artifacts="artifacts"
             :active-execution-id="activeExecutionId"
             :error="artifactError"

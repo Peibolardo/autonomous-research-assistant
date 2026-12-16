@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+
 import ExecutionTimeline from '@/components/ExecutionTimeline.vue'
 import MarkdownContent from '@/components/MarkdownContent.vue'
 import { formatDate, formatDuration, formatLabel, formatNumber } from '@/components/workspaceFormat'
@@ -18,7 +20,15 @@ withDefaults(defineProps<{
     runError?: string
 }>(), { session: null, activeExecutionId: null, run: null, historyError: '', runError: '' })
 
+const historyOpen = ref(true)
 const draft = defineModel<string>('draft', { required: true })
+
+/**
+ * Keep the selected run's request visible only while its history is open.
+ */
+function updateHistoryVisibility(event: Event): void {
+    if (event.currentTarget instanceof HTMLDetailsElement) historyOpen.value = event.currentTarget.open
+}
 defineEmits<{
     select: [execution: AgentExecution]
     submit: []
@@ -36,8 +46,13 @@ defineEmits<{
                 </span>
             </div>
 
-            <div v-if="executions.length || loadingHistory || historyError" class="history-section">
-                <h2>Execution history</h2>
+            <details
+                v-if="executions.length || loadingHistory || historyError"
+                class="history-section"
+                :open="historyOpen"
+                @toggle="updateHistoryVisibility"
+            >
+                <summary class="disclosure-toggle"><h2>Execution history</h2></summary>
                 <p v-if="loadingHistory" class="muted" role="status">Loading executions…</p>
                 <p v-if="historyError" class="notice notice-error" role="alert">{{ historyError }}</p>
                 <div v-if="executions.length" class="execution-index" aria-label="Past research requests">
@@ -56,19 +71,23 @@ defineEmits<{
                         <span class="status" :class="`status-${execution.status}`">{{ formatLabel(execution.status) }}</span>
                     </button>
                 </div>
-            </div>
+            </details>
 
             <div v-if="run" class="run-details" :aria-busy="loadingRun">
-                <div class="request-details">
-                    <div class="section-heading">
+                <details
+                    v-show="historyOpen || !(executions.length || loadingHistory || historyError)"
+                    class="request-details"
+                    open
+                >
+                    <summary class="section-heading disclosure-toggle">
                         <h2>Research request</h2>
                         <span class="status" :class="`status-${run.status}`">{{ formatLabel(run.status) }}</span>
-                    </div>
+                    </summary>
                     <p class="request-text">{{ run.request_message }}</p>
                     <p v-if="run.termination_reason && run.termination_reason !== 'natural_completion'" class="muted">
                         {{ formatLabel(run.termination_reason) }}
                     </p>
-                </div>
+                </details>
 
                 <p v-if="runError" class="notice notice-error" role="alert">{{ runError }}</p>
                 <p v-if="loadingRun" class="muted" role="status">Loading execution details…</p>
@@ -81,8 +100,8 @@ defineEmits<{
                         :waiting="run.status === 'running'"
                     />
 
-                    <section v-if="run.total_execution_time != null || run.token_usage" class="run-metrics" aria-label="Execution metrics">
-                        <h2>Execution metrics</h2>
+                    <details v-if="run.total_execution_time != null || run.token_usage" class="run-metrics" open>
+                        <summary class="disclosure-toggle"><h2>Execution metrics</h2></summary>
                         <dl class="metric-grid">
                             <div>
                                 <dt>Duration</dt>
@@ -112,12 +131,12 @@ defineEmits<{
                                 <div v-if="run.token_usage"><dt>Output tokens</dt><dd>{{ formatNumber(run.token_usage.output_tokens) }}</dd></div>
                             </dl>
                         </details>
-                    </section>
+                    </details>
 
-                    <section v-if="run.final_response" class="final-answer" aria-labelledby="final-answer-heading">
-                        <h2 id="final-answer-heading">Final response</h2>
+                    <details v-if="run.final_response" class="final-answer" open>
+                        <summary class="disclosure-toggle"><h2>Final response</h2></summary>
                         <MarkdownContent :markdown="run.final_response" />
-                    </section>
+                    </details>
                 </template>
             </div>
 

@@ -12,7 +12,6 @@ export function useArtifactPreview(artifacts: Ref<WorkspaceArtifact[]>, activeEx
     const error = ref('')
     const loading = ref(false)
     let previewRequest = 0
-    let manuallySelected = false
 
     /**
      * Match a live artifact to the same artifact once the backend assigns its ID.
@@ -26,20 +25,18 @@ export function useArtifactPreview(artifacts: Ref<WorkspaceArtifact[]>, activeEx
     ))
 
     /**
-     * Default to a report from the selected execution when one exists.
+     * Toggle the report preview without hiding the list of available reports.
      */
-    function selectDefaultArtifact(): void {
-        const artifact = artifacts.value.find(item => item.executionId === activeExecutionId.value)
-            ?? artifacts.value[0]
-        activeKey.value = artifact ? artifactKey(artifact) : null
+    function selectArtifact(artifact: WorkspaceArtifact): void {
+        const key = artifactKey(artifact)
+        activeKey.value = activeKey.value === key ? null : key
     }
 
     /**
-     * Select a report from the sidebar list.
+     * Clear the preview when it is dismissed or the active execution changes.
      */
-    function selectArtifact(artifact: WorkspaceArtifact): void {
-        manuallySelected = true
-        activeKey.value = artifactKey(artifact)
+    function clearSelection(): void {
+        activeKey.value = null
     }
 
     /**
@@ -65,14 +62,8 @@ export function useArtifactPreview(artifacts: Ref<WorkspaceArtifact[]>, activeEx
         }
     }
 
-    watch(activeExecutionId, () => {
-        manuallySelected = false
-        selectDefaultArtifact()
-    })
-    watch(() => artifacts.value.map(artifactKey), () => {
-        if (!manuallySelected || !activeArtifact.value) selectDefaultArtifact()
-    }, { immediate: true })
-    watch(() => activeArtifact.value?.id, loadContent, { immediate: true })
+    watch(activeExecutionId, clearSelection)
+    watch([activeKey, () => activeArtifact.value?.id], loadContent)
 
     return {
         activeArtifact,
@@ -81,6 +72,7 @@ export function useArtifactPreview(artifacts: Ref<WorkspaceArtifact[]>, activeEx
         loading,
         artifactKey,
         selectArtifact,
+        clearSelection,
         loadContent,
         getArtifactUrl: artifactStore.getArtifactUrl,
     }

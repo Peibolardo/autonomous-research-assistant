@@ -20,6 +20,7 @@ const {
     loading,
     artifactKey,
     selectArtifact,
+    clearSelection,
     loadContent,
     getArtifactUrl,
 } = useArtifactPreview(artifacts, activeExecutionId)
@@ -28,7 +29,16 @@ const {
 <template>
     <aside class="artifact-panel" aria-labelledby="artifacts-heading">
         <div class="section-heading">
-            <h2 id="artifacts-heading">Research reports</h2>
+            <h2 id="artifacts-heading">
+                <button
+                    type="button"
+                    class="disclosure-toggle report-dismiss"
+                    :aria-expanded="!!activeArtifact"
+                    :aria-disabled="!activeArtifact"
+                    aria-controls="report-preview"
+                    @click="clearSelection"
+                >Research reports</button>
+            </h2>
             <span v-if="artifacts.length" class="report-count" :aria-label="`${artifacts.length} reports`">
                 {{ artifacts.length }}
             </span>
@@ -57,7 +67,7 @@ const {
                 </button>
             </nav>
 
-            <div v-if="activeArtifact" class="report" :aria-busy="loading">
+            <div v-if="activeArtifact" id="report-preview" class="report" :aria-busy="loading">
                 <div class="report-body" tabindex="0">
                     <p v-if="loading" class="muted" role="status">Loading report…</p>
                     <div v-else-if="previewError" class="notice notice-error" role="alert">

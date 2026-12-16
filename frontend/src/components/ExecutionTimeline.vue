@@ -47,8 +47,8 @@ const groups = computed(() => {
 </script>
 
 <template>
-    <section class="timeline" aria-labelledby="timeline-heading">
-        <h2 id="timeline-heading">Execution timeline</h2>
+    <details class="timeline" open>
+        <summary class="disclosure-toggle"><h2>Execution timeline</h2></summary>
         <p v-if="!groups.length" class="empty-note">
             {{ waiting ? 'Waiting for the first operation…' : 'No operations were recorded for this execution.' }}
         </p>
@@ -82,5 +82,5 @@ const groups = computed(() => {
                 Report generated · {{ formatArtifactName(artifact, artifact.reportIndex) }}
             </li>
         </ul>
-    </section>
+    </details>
 </template>
