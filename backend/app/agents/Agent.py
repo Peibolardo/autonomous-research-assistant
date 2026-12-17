@@ -11,9 +11,11 @@ from openai.types.responses import FunctionToolParam, ResponseInputParam
 
 from app.client.LLMClient import LLMClient
 from app.config.AgentConfig import AgentConfig
+from app.config.EvaluationConfig import EvaluationConfig
 from app.config.ModelConfig import ModelConfig
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 from app.dto.agents.AgentResponse import AgentResponse
+from app.dto.evaluation.EvaluationContext import EvaluationContext
 from app.dto.llms.LLMRequest import LLMRequest
 from app.dto.llms.LLMResponse import LLMResponse
 from app.dto.tools.ToolBatch import ToolBatch
@@ -33,6 +35,7 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMProviderError,
     LLMRateLimitError,
 )
+from app.infraestructure.EvaluationService import EvaluationService
 from app.infraestructure.PublisherService import PublisherService
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
@@ -111,6 +114,16 @@ class Agent:
             self.llm_client, self.model_config, self.agent_config,
         )
 
+        # Initialize the evaluator
+        self.evaluation_config = EvaluationConfig()
+        self.evaluation_service = EvaluationService(
+            llm_client=self.llm_client,
+            evaluation_config=self.evaluation_config,
+            model_config=self.model_config,
+            estimator=self.token_estimator,
+            agent_config=self.agent_config,
+        )
+
 
     """
     Create fresh run state and execute the agent within its configured deadline.
@@ -174,25 +187,6 @@ class Agent:
             state.execution.finalize_timing(
                 perf_counter() - start_time
             )
-        self.logger.info(
-            "Agent execution finished | "
-            "status=%s | "
-            "reason=%s | "
-            "iterations=%d | "
-            "tools=%d | "
-            "total_time=%.3fs | "
-            "llm_time=%.3fs | "
-            "tools_time=%.3fs | "
-            "overhead_time=%.3fs",
-            state.execution.status,
-            state.execution.termination_reason,
-            state.execution.iteration,
-            state.execution.tool_execution_count.total_tools,
-            state.execution.total_time,
-            state.execution.execution_times.llm_execution_time,
-            state.execution.execution_times.tools_execution_time,
-            state.execution.execution_times.overhead_execution_time,
-        )
 
         return AgentMappers.build_agent_response(
             response=response, state=state.execution,
@@ -220,6 +214,9 @@ class Agent:
         repetition_detected = False
         response: LLMResponse | None = None
 
+        # Set the artifact_generated to False 
+        artifact_generated = False
+
         for iteration in range(1, execution_limit + 1):
 
             self.execution_policy.validate_remaining_token_budget(state.execution)
@@ -229,6 +226,8 @@ class Agent:
                 repetition_detected,
                 iteration == execution_limit,
             )
+
+            artifact_generated = False
 
             repetition_detected = False
 
@@ -277,6 +276,7 @@ class Agent:
             started_at = datetime.now(UTC)
             start_time = perf_counter()
 
+            # Publish the llm started 
             await publisher.publish_llm_started(operation_context)
 
             try:
@@ -408,10 +408,37 @@ class Agent:
                 # Keep each tool result with the output items from this iteration.
                 iteration_items.append(ToolMappers.map_tool_result(result))
 
-            repetition_detected = batch.repetition_detected
+                state.research.evidence.extend(ToolMappers.map_research_evidence(result))
+
+                # Check if we generated the tool
+                document = ToolMappers.map_generated_document(tool_call, result)
+
+                if document is not None:
+
+                    document_id, content = document
+
+                    state.research.generated_document_ids.append(document_id)
+                    state.research.latest_artifact_content = content
+
+                    artifact_generated = True
 
             # Store the completed iteration before checking the active context size.
             state.research.register_iteration(iteration_items, self.agent_config.recent_iterations_to_preserve)
+
+            if artifact_generated:
+
+                evaluation_result = await self._trigger_evaluation(state, publisher)
+
+                if evaluation_result is not None:
+
+                    if (evaluation_result.passed and evaluation_result.score >= self.evaluation_config.acceptance_threshold):
+
+                        state.execution.status = AgentStatus.COMPLETED
+                        state.execution.termination_reason = AgentTerminationReason.EVALUATION_PASSED
+                        
+                        return response
+
+                    state.research.evaluation_feedback = evaluation_result
 
             unsummarized_tokens = self.token_estimator.estimate_input_items_tokens(state.research.get_unsummarized_items())
 
@@ -425,11 +452,7 @@ class Agent:
 
         self.logger.warning("Agent reached its iteration limit of %d", execution_limit)
 
-        return await self._synthesize(
-                state,
-                AgentTerminationReason.ITERATION_LIMIT,
-                publisher,
-            )
+        return await self._synthesize(state, AgentTerminationReason.ITERATION_LIMIT, publisher)
 
 
     """
@@ -792,3 +815,25 @@ class Agent:
             return "rate_limit"
 
         return "provider"
+
+
+    """
+    Helper to trigger evaluator
+    """
+    async def _trigger_evaluation(
+        self,
+        state: AgentState,
+        publisher: PublisherService,
+    ) -> EvaluationResult | None:
+        
+        evaluation_context = EvaluationContext(
+            request_messag = state.request_message,
+            session_summary= state.session_summary,
+            research_summary= state.summary,
+            artifact_content= state.research.latest_artifact_content,
+            evidence=state.research.evidence,
+        )
+
+        return self.evaluation_service.evaluate_research_result(evaluation_context)
+
+            

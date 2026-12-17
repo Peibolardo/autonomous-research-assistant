@@ -7,6 +7,15 @@ from app.dto.metrics.ToolExecutionMetric import ToolExecutionMetrics
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.enums.ToolExecutionStatus import ToolExecutionStatus
+from app.tools.implementations.document_generator.DocumentGeneratorParameters import (
+    DocumentGeneratorParameters,
+)
+from app.tools.implementations.document_generator.DocumentGeneratorResult import (
+    DocumentGeneratorResult,
+)
+from app.tools.implementations.document_generator.DocumentGeneratorTool import (
+    DocumentGeneratorTool,
+)
 
 """
 Translate between Responses API tool items and the application's tool DTOs.
@@ -62,3 +71,60 @@ class ToolMappers:
             status=status,
             execution_time=result.execution_time,
         )
+
+    @staticmethod
+    def map_generated_document(
+        tool_call: ToolCall,
+        result: ToolResult,
+    ) -> tuple[str, str] | None:
+
+        if not result.success or result.output is None:
+            return None
+
+        if tool_call.name != DocumentGeneratorTool.name:
+            return None
+
+        document = DocumentGeneratorResult.model_validate_json(
+            result.output
+        )
+
+        arguments = DocumentGeneratorParameters.model_validate_json(
+            tool_call.arguments
+        )
+
+        return document.document_id, arguments.content
+
+
+    @staticmethod
+    def map_research_evidence(
+        result: ToolResult,
+    ) -> list[ResearchEvidence]:
+
+        if not result.success or result.output is None:
+            return []
+
+        if result.name == WebFetchTool.name:
+
+            fetched = WebFetchResult.model_validate_json(result.output)
+
+            return [
+                ResearchEvidence(
+                    url=fetched.url,
+                    content=fetched.content,
+                )
+            ]
+
+        if result.name == WebSearchTool.name:
+
+            payload = json.loads(result.output)
+
+            return [
+                ResearchEvidence(
+                    url=item["url"],
+                    title=item["title"],
+                    content=item["snippet"],
+                )
+                for item in payload["results"]
+            ]
+
+        return []
