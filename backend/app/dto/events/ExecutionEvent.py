@@ -186,6 +186,7 @@ type ExecutionEvent = Annotated[
     | ToolCompletedEvent
     | ToolErrorEvent
     | ContextCompressedEvent
+    | EvaluationEvent
     | ArtifactCreatedEvent
     | DoneEvent
     | ErrorEvent,

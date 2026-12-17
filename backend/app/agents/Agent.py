@@ -16,6 +16,7 @@ from app.config.ModelConfig import ModelConfig
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 from app.dto.agents.AgentResponse import AgentResponse
 from app.dto.evaluation.EvaluationContext import EvaluationContext
+from app.dto.evaluation.EvaluationResult import EvaluationResult
 from app.dto.llms.LLMRequest import LLMRequest
 from app.dto.llms.LLMResponse import LLMResponse
 from app.dto.tools.ToolBatch import ToolBatch
@@ -422,6 +423,8 @@ class Agent:
 
                     artifact_generated = True
 
+            repetition_detected = batch.repetition_detected
+
             # Store the completed iteration before checking the active context size.
             state.research.register_iteration(iteration_items, self.agent_config.recent_iterations_to_preserve)
 
@@ -818,22 +821,69 @@ class Agent:
 
 
     """
-    Helper to trigger evaluator
+    Evaluate the latest generated report and record its outcome, timing, and token usage.
     """
     async def _trigger_evaluation(
         self,
         state: AgentState,
         publisher: PublisherService,
     ) -> EvaluationResult | None:
+
+        artifact_content = state.research.latest_artifact_content
+        if artifact_content is None:
+            return None
+
+        # Use one operation ID for the evaluation start and outcome.
+        operation_context = state.execution.create_operation_context()
+
+        started_at = datetime.now(UTC)
+        start_time = perf_counter()
+
+        state.execution.evaluation_count += 1
+
+        await publisher.publish_llm_started(operation_context, step_type=ExecutionStepType.EVALUATION)
         
         evaluation_context = EvaluationContext(
-            request_messag = state.request_message,
-            session_summary= state.session_summary,
-            research_summary= state.summary,
-            artifact_content= state.research.latest_artifact_content,
+            request_message=state.research.request_message,
+            session_summary=state.research.session_summary,
+            research_summary=state.research.summary,
+            artifact_content=artifact_content,
             evidence=state.research.evidence,
         )
 
-        return self.evaluation_service.evaluate_research_result(evaluation_context)
+        try:
 
-            
+            outcome = await self.evaluation_service.evaluate_research_result(evaluation_context)
+
+            if outcome is None:
+                return None
+
+            evaluation_result, evaluation_response = outcome
+
+            state.execution.execution_times.llm_execution_time += (
+                evaluation_response.execution_time
+            )
+
+            if evaluation_response.usage is not None:
+
+                state.execution.accumulate_usage(
+                    evaluation_response.usage
+                )
+
+            self.execution_policy.validate_token_budget(state.execution)
+
+            state.execution.evaluation_executions.append(evaluation_result)
+
+            await publisher.publish_evaluation_completed(operation_context, started_at, evaluation_response, evaluation_result,)
+
+            return evaluation_result
+
+        except (
+            LLMConnectionError,
+            LLMRateLimitError,
+            LLMProviderError,
+        ) as exc:
+
+            await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc), step_type=ExecutionStepType.EVALUATION)
+
+            return None

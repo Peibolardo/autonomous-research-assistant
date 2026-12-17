@@ -30,7 +30,7 @@ class AgentConfig(BaseSettings):
     max_identical_tool_calls: int = Field(default=3, ge=1)
     max_concurrent_tool_calls: int = Field(default=5, ge=1)
 
-    max_total_tokens: int = Field(default=100_000, validation_alias="MAX_AGENT_TOKENS", gt=0 )
+    max_total_tokens: int = Field(default=130_000, validation_alias="MAX_AGENT_TOKENS", gt=0 )
     synthesis_token_budget: int = Field(default=25_000, validation_alias="SYNTHEZISE_TOKENS", gt=0)
     min_output_tokens: int = Field(default=1024, gt=0)
     input_safety_margin: int = Field(default=2000, ge=0)

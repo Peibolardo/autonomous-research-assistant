@@ -3,6 +3,7 @@ import json
 from openai.types.responses import ResponseOutputItem
 from openai.types.responses.response_input_param import FunctionCallOutput
 
+from app.dto.evaluation.ResearchEvidence import ResearchEvidence
 from app.dto.metrics.ToolExecutionMetric import ToolExecutionMetrics
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
@@ -16,6 +17,9 @@ from app.tools.implementations.document_generator.DocumentGeneratorResult import
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
     DocumentGeneratorTool,
 )
+from app.tools.implementations.web_fetch.WebFetchResult import WebFetchResult
+from app.tools.implementations.web_fetch.WebFetchTool import WebFetchTool
+from app.tools.implementations.web_search.WebSearchTool import WebSearchTool
 
 """
 Translate between Responses API tool items and the application's tool DTOs.
@@ -72,6 +76,9 @@ class ToolMappers:
             execution_time=result.execution_time,
         )
 
+    """
+    Recover the saved document ID and original Markdown from a successful tool call.
+    """
     @staticmethod
     def map_generated_document(
         tool_call: ToolCall,
@@ -95,6 +102,9 @@ class ToolMappers:
         return document.document_id, arguments.content
 
 
+    """
+    Convert successful web fetches and search snippets to evidence for evaluation.
+    """
     @staticmethod
     def map_research_evidence(
         result: ToolResult,
