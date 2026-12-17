@@ -213,20 +213,21 @@ h3 { font-size: .88rem; font-weight: 650; }
 .session-title { font-size: .9rem; font-weight: 620; overflow-wrap: anywhere; }
 .session-link:not(:disabled) .session-title { cursor: text; }
 
-.session-title-editor {
-    display: grid;
-    gap: .35rem;
-    min-width: 0;
-}
+.session-title-editor { min-width: 0; }
+.session-title-editor:focus-within { border-color: var(--selection-outline); }
 
-.session-title-editor input {
+.session-title-editor textarea {
     width: 100%;
     min-width: 0;
-    padding: .5rem .65rem;
-    border: 1px solid var(--field-outline);
-    border-radius: 9px;
-    background: var(--paper);
-    color: var(--ink);
+    min-height: 1lh;
+    field-sizing: content;
+    padding: 0;
+    border: 0;
+    outline: none;
+    resize: none;
+    background: transparent;
+    color: inherit;
+    line-height: inherit;
 }
 .session-link time { color: var(--muted); font-size: .77rem; }
 .artifact-list { gap: 0; }

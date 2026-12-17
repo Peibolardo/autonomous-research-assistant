@@ -11,13 +11,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{ close: [] }>()
 const title = ref(props.session.title)
-const input = ref<HTMLInputElement | null>(null)
+const input = ref<HTMLTextAreaElement | null>(null)
 const saving = ref(false)
 const error = ref('')
 
 onMounted(() => {
     input.value?.focus()
-    input.value?.select()
+    input.value?.setSelectionRange(title.value.length, title.value.length)
 })
 
 /**
@@ -33,7 +33,7 @@ function cancelEditing(): void {
 async function submitTitle(): Promise<void> {
     if (saving.value) return
 
-    const value = title.value.trim()
+    const value = title.value.replace(/[\r\n]+/g, ' ').trim()
     if (value === props.session.title) {
         emit('close')
         return
@@ -55,6 +55,15 @@ async function submitTitle(): Promise<void> {
         saving.value = false
     }
 }
+
+/**
+ * Save on Enter while letting the input method finish composing text first.
+ */
+function saveOnEnter(event: KeyboardEvent): void {
+    if (event.isComposing) return
+    event.preventDefault()
+    void submitTitle()
+}
 </script>
 
 <template>
@@ -63,16 +72,19 @@ async function submitTitle(): Promise<void> {
         @submit.prevent="submitTitle"
         @keydown.esc.prevent="cancelEditing"
     >
-        <input
+        <textarea
             ref="input"
             v-model="title"
-            type="text"
+            class="session-title"
+            rows="1"
             maxlength="255"
             aria-label="Session title"
             :aria-invalid="!!error"
             :readonly="saving"
+            @keydown.enter="saveOnEnter"
             @blur="cancelEditing"
-        >
+        ></textarea>
+        <slot />
         <p v-if="error" class="notice notice-error" role="alert">{{ error }}</p>
     </form>
 </template>

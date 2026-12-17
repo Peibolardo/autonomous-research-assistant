@@ -44,10 +44,14 @@ defineEmits<{
             <template v-for="session in sessions" :key="session.id">
             <SessionTitleEditor
                 v-if="editingSessionId === session.id"
+                class="session-link"
+                :class="{ 'is-selected': session.id === activeSessionId }"
                 :session="session"
                 :save-title="renameSession"
                 @close="editingSessionId = null"
-            />
+            >
+                <time :datetime="session.updated_at">{{ formatDate(session.updated_at) }}</time>
+            </SessionTitleEditor>
             <button
                 v-else
                 type="button"
