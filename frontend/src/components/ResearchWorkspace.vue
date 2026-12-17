@@ -17,6 +17,7 @@ const {
     executions,
     artifacts,
     currentRun,
+    evaluationMetrics,
     draft,
     loadingSessions,
     loadingHistory,
@@ -82,6 +83,7 @@ const runArtifacts = computed(() => artifacts.value.flatMap((artifact, reportInd
             :executions="executions"
             :active-execution-id="activeExecutionId"
             :run="currentRun"
+            :evaluation-metrics="evaluationMetrics"
             :artifacts="runArtifacts"
             :loading-history="loadingHistory"
             :loading-run="loadingExecution"

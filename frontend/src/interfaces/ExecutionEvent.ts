@@ -1,6 +1,7 @@
 import type { AgentTerminationReason } from './AgentExecution.js'
 import type AgentResponse from './AgentResponse.js'
 import type Artifact from './Artifact.js'
+import type EvaluationResult from './EvaluationResult.js'
 import type { ExecutionStepType } from './ExecutionStep.js'
 import type TokenUsage from './TokenUsage.js'
 
@@ -61,6 +62,13 @@ export type OperationEvent =
         status: 'completed'
         token_usage: TokenUsage | null
         reduced_context_tokens: number
+    })
+    | (FinishedOperation & {
+        type: 'evaluation'
+        step_type: 'evaluation'
+        status: 'completed'
+        token_usage: TokenUsage | null
+        evaluation_result: EvaluationResult
     })
 
 type ExecutionEvent =

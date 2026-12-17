@@ -1,3 +1,4 @@
+import type EvaluationResult from '../interfaces/EvaluationResult.js'
 import type ExecutionEvent from '../interfaces/ExecutionEvent.js'
 import type { OperationEvent } from '../interfaces/ExecutionEvent.js'
 import type ExecutionStep from '../interfaces/ExecutionStep.js'
@@ -53,7 +54,7 @@ export async function readExecutionStream(response: Response, onEvent: (event: E
  */
 export function toTimelineStep(step: ExecutionStep): TimelineStep {
     const { tool_name, tool_call_id } = step.input_data ?? {}
-    const { error_code, reduced_context_tokens } = step.output_data ?? {}
+    const { error_code, reduced_context_tokens, evaluation_result } = step.output_data ?? {}
 
     return {
         ...step,
@@ -61,7 +62,24 @@ export function toTimelineStep(step: ExecutionStep): TimelineStep {
         tool_call_id: typeof tool_call_id === 'string' ? tool_call_id : undefined,
         error_code: typeof error_code === 'string' ? error_code : undefined,
         reduced_context_tokens: typeof reduced_context_tokens === 'number' ? reduced_context_tokens : undefined,
+        evaluation_result: step.step_type === 'evaluation' ? readEvaluationResult(evaluation_result) : undefined,
     }
+}
+
+/**
+ * Read the structured evaluation result stored with a completed step.
+ */
+function readEvaluationResult(value: unknown): EvaluationResult | undefined {
+    if (!value || typeof value !== 'object') return undefined
+
+    const { passed, score, feedback, missing_requirements, unsupported_claims } = value as Record<string, unknown>
+    if (typeof passed !== 'boolean' || typeof score !== 'number' || typeof feedback !== 'string'
+        || !Array.isArray(missing_requirements) || !missing_requirements.every(item => typeof item === 'string')
+        || !Array.isArray(unsupported_claims) || !unsupported_claims.every(item => typeof item === 'string')) {
+        return undefined
+    }
+
+    return { passed, score, feedback, missing_requirements, unsupported_claims }
 }
 
 /**

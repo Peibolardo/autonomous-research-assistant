@@ -12,7 +12,10 @@ Keep the request and research context for one agent run.
 - recent_iterations: Recent batches of model output and tool results kept in full.
 - unsummarized_items: Older items eligible for summarization.
 - execution_history: Complete history of recorded iterations.
-- generated_document_ids: Reserved for references to generated documents.
+- generated_document_ids: IDs of documents generated during the run.
+- latest_artifact_content: Markdown of the most recently generated report.
+- evidence: Source content and search snippets collected during the run.
+- evaluation_feedback: Feedback on a rejected report, used in later research iterations.
 """
 class ResearchState(BaseModel):
 
@@ -114,7 +117,7 @@ class ResearchState(BaseModel):
 
             context.extend(iteration_items)
 
-        # If we got a failed evaluation we add the propmt and feedback
+        # Give the next research iteration the rejected report's evaluation feedback.
         if self.evaluation_feedback is not None:
 
             context.append({

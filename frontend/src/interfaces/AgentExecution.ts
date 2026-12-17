@@ -13,6 +13,8 @@ export type AgentTerminationReason =
     | 'repeated_tool_calls'
     | 'recovery_limit'
     | 'llm_failure'
+    | 'artifact_completion'
+    | 'evaluation_passed'
 
 export default interface AgentExecution extends ExecutionMetrics {
     id: string

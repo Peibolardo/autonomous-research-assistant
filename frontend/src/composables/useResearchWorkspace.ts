@@ -4,7 +4,7 @@ import { readExecutionStream, recordOperation, toTimelineStep } from '@/composab
 import type AgentExecution from '@/interfaces/AgentExecution'
 import type ExecutionEvent from '@/interfaces/ExecutionEvent'
 import type SessionUpdate from '@/interfaces/SessionUpdate'
-import type { SessionListItem, WorkspaceArtifact, WorkspaceRun } from '@/interfaces/Workspace'
+import type { EvaluationMetrics, SessionListItem, WorkspaceArtifact, WorkspaceRun } from '@/interfaces/Workspace'
 import { useAgentStore } from '@/stores/agentStore'
 import { useArtifactStore } from '@/stores/artifactStore'
 import { useExecutionStore } from '@/stores/executionStore'
@@ -38,6 +38,23 @@ export function useResearchWorkspace() {
         session => session.id === sessionStore.activeSessionId,
     ))
     const activeSessionId = computed(() => sessionStore.activeSessionId)
+
+    // Evaluation steps supply only the breakdown. The backend already includes them in run totals.
+    const evaluationMetrics = computed<EvaluationMetrics>(() => {
+        const metrics: EvaluationMetrics = { duration: null, tokens: null }
+
+        for (const step of Object.values(currentRun.value?.operations ?? {})) {
+            if (step.step_type !== 'evaluation') continue
+            if (step.execution_time != null) {
+                metrics.duration = (metrics.duration ?? 0) + step.execution_time
+            }
+            if (step.token_usage) {
+                metrics.tokens = (metrics.tokens ?? 0) + step.token_usage.total_tokens
+            }
+        }
+
+        return metrics
+    })
 
     /**
      * Refresh the sidebar independently of execution and artifact details.
@@ -205,6 +222,7 @@ export function useResearchWorkspace() {
             case 'tool_completed':
             case 'tool_error':
             case 'context_compressed':
+            case 'evaluation':
                 recordOperation(run.operations, payload)
                 break
             case 'artifact_created':
@@ -316,6 +334,7 @@ export function useResearchWorkspace() {
         executions,
         artifacts,
         currentRun,
+        evaluationMetrics,
         draft,
         loadingSessions,
         loadingHistory,

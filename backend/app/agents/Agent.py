@@ -215,9 +215,6 @@ class Agent:
         repetition_detected = False
         response: LLMResponse | None = None
 
-        # Set the artifact_generated to False 
-        artifact_generated = False
-
         for iteration in range(1, execution_limit + 1):
 
             self.execution_policy.validate_remaining_token_budget(state.execution)
@@ -228,6 +225,7 @@ class Agent:
                 iteration == execution_limit,
             )
 
+            # Set the artifact_generated to False
             artifact_generated = False
 
             repetition_detected = False
@@ -411,7 +409,7 @@ class Agent:
 
                 state.research.evidence.extend(ToolMappers.map_research_evidence(result))
 
-                # Check if we generated the tool
+                # Keep the latest generated report for evaluation.
                 document = ToolMappers.map_generated_document(tool_call, result)
 
                 if document is not None:
@@ -438,7 +436,7 @@ class Agent:
 
                         state.execution.status = AgentStatus.COMPLETED
                         state.execution.termination_reason = AgentTerminationReason.EVALUATION_PASSED
-                        
+
                         return response
 
                     state.research.evaluation_feedback = evaluation_result
@@ -544,9 +542,7 @@ class Agent:
 
         await publisher.publish_iteration_started(state.execution)
 
-        self.logger.info(
-            "Starting synthesis | iteration=%d | reason=%s", state.execution.iteration, reason
-        )
+        self.logger.info("Starting synthesis | iteration=%d | reason=%s", state.execution.iteration, reason)
 
         request = LLMRequest(
             config=self.model_config,
@@ -762,6 +758,7 @@ class Agent:
         self.execution_policy.validate_token_budget(state.execution)
 
         summary = response.output_text
+
         if response.status != "completed" or not summary.strip() or response.tool_calls:
 
             # Report the rejected response while preserving the original context.
@@ -770,13 +767,14 @@ class Agent:
             return
 
         # Include the summary message and its prefix when comparing active context sizes.
-        previous_context_tokens = self.token_estimator.estimate_input_items_tokens(
-            state.research.build_context()
-        )
+        previous_context_tokens = self.token_estimator.estimate_input_items_tokens(state.research.build_context())
+
+        # Estimate how much tokens does the new compressed context has
         compressed_context_tokens = self.token_estimator.estimate_input_items_tokens(
             state.research.build_context(after_compression=True, replacement_summary=summary)
         )
 
+        # Check if we reduced the size correctly
         if compressed_context_tokens >= previous_context_tokens:
 
             await publisher.publish_llm_error(operation_context, started_at, response.execution_time, error_code="compression_not_applied", step_type=ExecutionStepType.CONTEXT_COMPRESSION, token_usage=response.usage,)
@@ -795,13 +793,7 @@ class Agent:
             ),
         )
 
-        self.logger.info(
-            "Context compressed | previous_tokens=%d | "
-            "compressed_tokens=%d | reduced_context_tokens=%d",
-            previous_context_tokens,
-            compressed_context_tokens,
-            previous_context_tokens - compressed_context_tokens,
-        )
+        self.logger.info("Context compressed | previous_tokens=%d | compressed_tokens=%d | reduced_context_tokens=%d", previous_context_tokens, compressed_context_tokens, previous_context_tokens - compressed_context_tokens)
 
     """
     Map provider exceptions to public event codes without exposing exception details.
@@ -830,7 +822,7 @@ class Agent:
     ) -> EvaluationResult | None:
 
         artifact_content = state.research.latest_artifact_content
-        if artifact_content is None:
+        if artifact_content is None or (state.execution.evaluation_count >= self.evaluation_config.max_evaluations):
             return None
 
         # Use one operation ID for the evaluation start and outcome.
@@ -842,7 +834,8 @@ class Agent:
         state.execution.evaluation_count += 1
 
         await publisher.publish_llm_started(operation_context, step_type=ExecutionStepType.EVALUATION)
-        
+
+        # Build the context from the current run's report and evidence.
         evaluation_context = EvaluationContext(
             request_message=state.research.request_message,
             session_summary=state.research.session_summary,
@@ -856,6 +849,11 @@ class Agent:
             outcome = await self.evaluation_service.evaluate_research_result(evaluation_context)
 
             if outcome is None:
+                # Close the started step when the evaluation cannot fit within its input budget.
+                await publisher.publish_llm_error(
+                    operation_context, started_at, 0.0, "incomplete",
+                    step_type=ExecutionStepType.EVALUATION,
+                )
                 return None
 
             evaluation_result, evaluation_response = outcome
@@ -864,6 +862,7 @@ class Agent:
                 evaluation_response.execution_time
             )
 
+            # Record usage even when the evaluator returns an invalid response.
             if evaluation_response.usage is not None:
 
                 state.execution.accumulate_usage(
@@ -871,6 +870,16 @@ class Agent:
                 )
 
             self.execution_policy.validate_token_budget(state.execution)
+
+            if evaluation_result is None:
+                error_code: Literal["incomplete", "invalid_response"] = (
+                    "incomplete" if evaluation_response.status == "incomplete" else "invalid_response"
+                )
+                await publisher.publish_llm_error(
+                    operation_context, started_at, evaluation_response.execution_time, error_code,
+                    step_type=ExecutionStepType.EVALUATION, token_usage=evaluation_response.usage,
+                )
+                return None
 
             state.execution.evaluation_executions.append(evaluation_result)
 

@@ -15,6 +15,7 @@ const stepNames = {
     llm_invocation: 'Model invocation',
     context_compression: 'Context compression',
     synthesis: 'Final synthesis',
+    evaluation: 'Artifact evaluation',
     tool_execution: 'Tool execution',
 }
 
@@ -65,7 +66,37 @@ const groups = computed(() => {
                         <small v-else-if="step.reduced_context_tokens != null" class="muted">
                             {{ formatNumber(step.reduced_context_tokens) }} context tokens removed
                         </small>
-                        <small v-else-if="step.token_usage" class="muted">{{ formatNumber(step.token_usage.total_tokens) }} tokens</small>
+                        <small
+                            v-if="step.token_usage && (step.step_type === 'evaluation' || (!step.error_code && step.reduced_context_tokens == null))"
+                            class="muted"
+                        >{{ formatNumber(step.token_usage.total_tokens) }} tokens</small>
+                        <template v-if="step.evaluation_result">
+                            <div class="evaluation-verdict">
+                                <span class="status" :class="step.evaluation_result.passed ? 'status-completed' : 'status-partial'">
+                                    {{ step.evaluation_result.passed ? 'Passed' : 'Rejected' }}
+                                </span>
+                                <small class="muted">Score {{ formatNumber(step.evaluation_result.score) }}/10</small>
+                            </div>
+                            <details
+                                v-if="step.evaluation_result.feedback || step.evaluation_result.missing_requirements.length || step.evaluation_result.unsupported_claims.length"
+                                class="evaluation-feedback"
+                            >
+                                <summary>Evaluation feedback</summary>
+                                <p v-if="step.evaluation_result.feedback">{{ step.evaluation_result.feedback }}</p>
+                                <div v-if="step.evaluation_result.missing_requirements.length">
+                                    <strong>Missing requirements</strong>
+                                    <ul>
+                                        <li v-for="(item, index) in step.evaluation_result.missing_requirements" :key="index">{{ item }}</li>
+                                    </ul>
+                                </div>
+                                <div v-if="step.evaluation_result.unsupported_claims.length">
+                                    <strong>Unsupported claims</strong>
+                                    <ul>
+                                        <li v-for="(item, index) in step.evaluation_result.unsupported_claims" :key="index">{{ item }}</li>
+                                    </ul>
+                                </div>
+                            </details>
+                        </template>
                         <small
                             v-for="artifact in operationArtifacts.get(step.step_id)"
                             :key="artifact.file_path"

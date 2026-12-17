@@ -449,6 +449,12 @@ details[open] > .disclosure-toggle::after,
 .generated-report, .report-events { color: var(--accent); overflow-wrap: anywhere; }
 .report-events { list-style: none; padding: 0 .4rem; margin: 0; font-size: .78rem; }
 .step-error { color: var(--error); }
+.evaluation-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block: .2rem; }
+.evaluation-feedback { color: var(--muted); font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere; }
+.evaluation-feedback summary { cursor: pointer; color: var(--accent); }
+.evaluation-feedback > :not(summary) { margin-top: .35rem; }
+.evaluation-feedback p { white-space: pre-wrap; }
+.evaluation-feedback ul { margin-block: .15rem 0; padding-inline-start: 1.25rem; }
 .step-time { color: var(--muted); font-size: .76rem; text-align: right; white-space: nowrap; }
 .step-indicator { width: .5rem; height: .5rem; border-radius: 100%; background: var(--step-running); }
 .step-completed { background: var(--step-completed); }

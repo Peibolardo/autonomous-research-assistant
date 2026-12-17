@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from openai.types.responses import ResponseInputParam
+from pydantic import ValidationError
 
 from app.client.LLMClient import LLMClient
 from app.config.AgentConfig import AgentConfig
@@ -45,11 +46,11 @@ class EvaluationService:
 
     """
     Evaluate the bounded report context and return the parsed result with provider metadata.
-    Return None when the required context cannot fit within the available token budget.
+    Return None when the context cannot fit, or a response without a result if validation fails.
     """
     async def evaluate_research_result(
         self, evaluation_context: EvaluationContext,
-    ) -> tuple[EvaluationResult, LLMResponse] | None:
+    ) -> tuple[EvaluationResult | None, LLMResponse] | None:
 
         capabilities = ModelCapabilitiesRegistry().get_model_capabilities(self.model_config.model)
 
@@ -83,7 +84,13 @@ class EvaluationService:
             )
         
         response = await self.llm_client.generate(request)
-        evaluation_result = EvaluationResult.model_validate_json(response.output_text)
+        if response.status != "completed" or response.tool_calls:
+            return None, response
+
+        try:
+            evaluation_result = EvaluationResult.model_validate_json(response.output_text)
+        except ValidationError:
+            return None, response
 
         return evaluation_result, response
         
@@ -99,14 +106,14 @@ class EvaluationService:
         evidence_supported: list[ResearchEvidence] = []
         evidence_tokens_count = 0
 
-        remaining_tokens = min(
-            self.evaluation_config.max_input_tokens,
-            input_budget,
-        )
-
         hard_limit = min(
             self.evaluation_config.max_allowed_input_tokens,
             input_budget,
+        )
+
+        remaining_tokens = min(
+            self.evaluation_config.max_input_tokens,
+            hard_limit,
         )
 
         # Keep evidence within its own token limit.

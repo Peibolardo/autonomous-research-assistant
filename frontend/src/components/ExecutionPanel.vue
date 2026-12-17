@@ -5,7 +5,7 @@ import ExecutionTimeline from '@/components/ExecutionTimeline.vue'
 import MarkdownContent from '@/components/MarkdownContent.vue'
 import { formatDate, formatDuration, formatLabel, formatNumber } from '@/components/workspaceFormat'
 import type AgentExecution from '@/interfaces/AgentExecution'
-import type { RunArtifact, SessionListItem, WorkspaceRun } from '@/interfaces/Workspace'
+import type { EvaluationMetrics, RunArtifact, SessionListItem, WorkspaceRun } from '@/interfaces/Workspace'
 
 withDefaults(defineProps<{
     session?: SessionListItem | null
@@ -13,6 +13,7 @@ withDefaults(defineProps<{
     activeExecutionId?: string | null
     run?: WorkspaceRun | null
     artifacts: RunArtifact[]
+    evaluationMetrics: EvaluationMetrics
     loadingHistory?: boolean
     loadingRun?: boolean
     running?: boolean
@@ -120,13 +121,15 @@ defineEmits<{
                                 <dd>{{ formatNumber(run.tool_calls_count) }}</dd>
                             </div>
                         </dl>
-                        <details v-if="run.execution_times || run.token_usage" class="metric-details">
+                        <details v-if="run.execution_times || run.token_usage || evaluationMetrics.duration != null || evaluationMetrics.tokens != null" class="metric-details">
                             <summary>Metrics breakdown</summary>
                             <dl>
                                 <div><dt>Model time</dt><dd>{{ formatDuration(run.execution_times?.llm_execution_time) }}</dd></div>
                                 <div><dt>Tool time</dt><dd>{{ formatDuration(run.execution_times?.tools_execution_time) }}</dd></div>
                                 <div><dt>Overhead</dt><dd>{{ formatDuration(run.execution_times?.overhead_execution_time) }}</dd></div>
                                 <div><dt>Compressions</dt><dd>{{ formatNumber(run.context_compressions) }}</dd></div>
+                                <div v-if="evaluationMetrics.duration != null"><dt>Evaluation time</dt><dd>{{ formatDuration(evaluationMetrics.duration) }}</dd></div>
+                                <div v-if="evaluationMetrics.tokens != null"><dt>Evaluation tokens</dt><dd>{{ formatNumber(evaluationMetrics.tokens) }}</dd></div>
                                 <div v-if="run.token_usage"><dt>Input tokens</dt><dd>{{ formatNumber(run.token_usage.input_tokens) }}</dd></div>
                                 <div v-if="run.token_usage"><dt>Output tokens</dt><dd>{{ formatNumber(run.token_usage.output_tokens) }}</dd></div>
                             </dl>

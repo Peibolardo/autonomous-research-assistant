@@ -70,3 +70,69 @@ test('correlates an operation outcome with the original start and persisted step
         assert.equal(operation[field], persistedStep[field])
     }
 })
+
+test('correlates a streamed evaluation rejection and preserves it when reconstructing history', async () => {
+    const operations: Record<string, TimelineStep> = {}
+    const identity = { step_id: 'evaluation-1', iteration: 2, sequence: 4 }
+    const result = {
+        passed: false,
+        score: 6.5,
+        feedback: 'Add a source for the population estimate.',
+        missing_requirements: ['Sources'],
+        unsupported_claims: ['Population estimate'],
+    }
+    const usage = { input_tokens: 90, output_tokens: 30, total_tokens: 120, reasoning_tokens: 0, cached_tokens: 0 }
+    const input = [
+        { ...identity, type: 'llm_started', step_type: 'evaluation', execution_id: 'run', timestamp: 'start' },
+        {
+            ...identity, type: 'evaluation', step_type: 'evaluation', execution_id: 'run', timestamp: 'end',
+            started_at: 'start', execution_time: 0.6, status: 'completed', token_usage: usage, evaluation_result: result,
+        },
+        {
+            type: 'done', execution_id: 'run', timestamp: 'end', status: 'completed',
+            response: { status: 'completed', usage: { ...usage, total_tokens: 450 } },
+        },
+    ].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('')
+    const seen: string[] = []
+
+    await readExecutionStream(streamResponse([encoder.encode(input)]), event => {
+        if (event.type === 'llm_started' || event.type === 'evaluation') {
+            recordOperation(operations, event)
+            seen.push(operations[event.step_id]?.status ?? '')
+        } else if (event.type === 'done') {
+            assert.equal(event.response.usage?.total_tokens, 450)
+            assert.equal(event.status, 'completed')
+        }
+    })
+
+    const persistedStep = toTimelineStep({
+        ...identity, step_type: 'evaluation', status: 'completed', execution_time: 0.6,
+        token_usage: usage, started_at: 'start', input_data: null,
+        output_data: { evaluation_result: result },
+    })
+    assert.deepEqual(seen, ['running', 'completed'])
+    assert.deepEqual(Object.keys(operations), ['evaluation-1'])
+    const liveStep = operations['evaluation-1']
+    assert.ok(liveStep)
+    for (const field of ['step_type', 'status', 'execution_time', 'token_usage', 'evaluation_result'] as const) {
+        assert.deepEqual(liveStep[field], persistedStep[field])
+    }
+    assert.equal(persistedStep.evaluation_result?.passed, false)
+})
+
+test('keeps a failed evaluation call and history without an evaluation result usable', () => {
+    const operations: Record<string, TimelineStep> = {}
+    const identity = { step_id: 'evaluation-1', iteration: 2, sequence: 4 }
+    recordOperation(operations, {
+        ...identity, type: 'llm_error', step_type: 'evaluation', status: 'failed',
+        execution_id: 'run', started_at: 'start', timestamp: 'end', execution_time: 0.3,
+        error_code: 'provider', token_usage: null,
+    })
+    const persistedStep = toTimelineStep({
+        ...identity, step_type: 'evaluation', status: 'failed', execution_time: 0.3,
+        token_usage: null, started_at: 'start', input_data: null, output_data: { error_code: 'provider' },
+    })
+    assert.equal(operations['evaluation-1']?.status, persistedStep.status)
+    assert.equal(operations['evaluation-1']?.error_code, persistedStep.error_code)
+    assert.equal(persistedStep.evaluation_result, undefined)
+})

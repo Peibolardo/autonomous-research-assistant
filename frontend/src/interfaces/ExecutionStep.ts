@@ -1,6 +1,6 @@
 import type TokenUsage from './TokenUsage.js'
 
-export type ExecutionStepType = 'llm_invocation' | 'tool_execution' | 'context_compression' | 'synthesis'
+export type ExecutionStepType = 'llm_invocation' | 'tool_execution' | 'context_compression' | 'synthesis' | 'evaluation'
 export type ExecutionStepStatus = 'completed' | 'failed'
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
