@@ -11,6 +11,7 @@ class ExecutionEventType(StrEnum):
     TOOL_COMPLETED = "tool_completed"
     TOOL_ERROR = "tool_error"
     CONTEXT_COMPRESSED = "context_compressed"
+    EVALUATION = "evaluation"
     ARTIFACT_CREATED = "artifact_created"
     DONE = "done"
     ERROR = "error"

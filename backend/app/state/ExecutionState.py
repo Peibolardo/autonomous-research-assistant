@@ -2,6 +2,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 
+from app.dto.evaluation.EvaluationResult import EvaluationResult
 from app.dto.events.OperationContext import OperationContext
 from app.dto.metrics.TimeDistribution import TimeDistribution
 from app.dto.metrics.TokenUsage import TokenUsage
@@ -17,6 +18,7 @@ Keep the execution state for an agent run.
 - execution_id: Identifier for the execution, supplied by the service for persisted runs.
 - step_sequence: Last assigned operation sequence within this execution.
 - context_compressions: Number of summary invocations attempted during the run.
+- evaluation_count and evaluation_executions: Evaluation attempts and recorded results.
 - usage: Running token totals, or None until a response reports usage.
 - tool_calls_count: Number of tool calls executed in this run.
 - tool_call_history: Execution count for each tool fingerprint in this run.
@@ -55,6 +57,13 @@ class ExecutionState(BaseModel):
     tool_executions: list[ToolExecutionMetrics] = Field(
         default_factory=list
     )
+
+    evaluation_count: int = 0
+
+    evaluation_executions: list[EvaluationResult] = Field(
+        default_factory=list
+    )
+
 
     """
     Add one model response's usage to the totals for this run.

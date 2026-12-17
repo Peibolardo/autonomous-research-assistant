@@ -69,6 +69,7 @@ def test_agent_returns_generated_response(
         tools=definitions,
         store=False,
         include=["reasoning.encrypted_content"],
+        text={"format": {"type": "text"}},
     )
 
 

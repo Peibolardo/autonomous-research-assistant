@@ -218,6 +218,7 @@ class Agent:
 
         # Initialize the tool repetition flag
         repetition_detected = False
+        response: LLMResponse | None = None
 
         for iteration in range(1, execution_limit + 1):
 
@@ -239,8 +240,8 @@ class Agent:
             # Use synthesis when the tool-enabled invocation cannot meet the output minimum.
             if available_output_tokens < self.agent_config.min_output_tokens:
 
-                # Condition to check if the doc was generated but no more tokens for a evaluation or compression
-                if state.research.generated_document_ids:
+                # Preserve a generated report when the run has too little budget for another call.
+                if state.research.generated_document_ids and response is not None:
 
                     state.execution.status = AgentStatus.COMPLETED
                     state.execution.termination_reason = AgentTerminationReason.ARTIFACT_COMPLETION
@@ -412,8 +413,6 @@ class Agent:
             # Store the completed iteration before checking the active context size.
             state.research.register_iteration(iteration_items, self.agent_config.recent_iterations_to_preserve)
 
-
-
             unsummarized_tokens = self.token_estimator.estimate_input_items_tokens(state.research.get_unsummarized_items())
 
             # Compress older research when another tool-enabled invocation remains.
@@ -576,17 +575,16 @@ class Agent:
     Admit calls in request order and block repetitions before changing run counters.
     """
     def _prepare_tool_batch(self, state: ExecutionState, tool_calls: list[ToolCall]) -> ToolBatch:
+
         batch = ToolBatch()
         admitted_counts: Counter[str] = Counter()
 
         for tool_call in tool_calls:
             fingerprint = ToolUtils.get_tool_fingerprint(tool_call)
-            if self.execution_policy.exceeds_repetition_limit(
-                state, fingerprint, admitted_counts[fingerprint]
-            ):
-                batch.rejected_results[tool_call.call_id] = (
-                    ToolUtils.build_repetition_result(tool_call)
-                )
+
+            if self.execution_policy.exceeds_repetition_limit(state, fingerprint, admitted_counts[fingerprint]):
+                batch.rejected_results[tool_call.call_id] =  ToolUtils.build_repetition_result(tool_call)
+
             else:
                 batch.allowed_calls.append(tool_call)
                 admitted_counts[fingerprint] += 1
@@ -754,7 +752,6 @@ class Agent:
         )
 
         if compressed_context_tokens >= previous_context_tokens:
-
 
             await publisher.publish_llm_error(operation_context, started_at, response.execution_time, error_code="compression_not_applied", step_type=ExecutionStepType.CONTEXT_COMPRESSION, token_usage=response.usage,)
             self.logger.warning("Context compression did not reduce context size.")

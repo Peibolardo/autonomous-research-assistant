@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, Field, NonNegativeInt
 
 from app.dto.agents.AgentResponse import AgentResponse
+from app.dto.evaluation.EvaluationResult import EvaluationResult
 from app.dto.events.ExecutionEventType import ExecutionEventType
 from app.dto.metrics.TokenUsage import TokenUsage
 from app.dto.persistence.ArtifactDTO import ArtifactDTO
@@ -58,6 +59,7 @@ type ModelStepType = Literal[
     ExecutionStepType.LLM_INVOCATION,
     ExecutionStepType.CONTEXT_COMPRESSION,
     ExecutionStepType.SYNTHESIS,
+    ExecutionStepType.EVALUATION,
 ]
 
 
@@ -125,6 +127,19 @@ class ContextCompressedEvent(FinishedOperationEvent):
     status: Literal[ExecutionStepStatus.COMPLETED] = ExecutionStepStatus.COMPLETED
     token_usage: TokenUsage | None = None
     reduced_context_tokens: NonNegativeInt
+
+"""
+Report the evaluator's structured result and token usage for a completed evaluation.
+"""
+class EvaluationEvent(FinishedOperationEvent):
+
+    type: Literal[ExecutionEventType.EVALUATION] = ExecutionEventType.EVALUATION
+    step_type: Literal[ExecutionStepType.EVALUATION] = (
+        ExecutionStepType.EVALUATION
+    )
+    status: Literal[ExecutionStepStatus.COMPLETED] = ExecutionStepStatus.COMPLETED
+    token_usage: TokenUsage | None = None
+    evaluation_result: EvaluationResult
 
 
 """
