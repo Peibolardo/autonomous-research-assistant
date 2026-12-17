@@ -572,6 +572,11 @@ class Agent:
             await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc), step_type=ExecutionStepType.SYNTHESIS)
             raise
 
+        except asyncio.CancelledError:
+
+            await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, error_code="cancelled", step_type=ExecutionStepType.SYNTHESIS)
+            raise
+
         await publisher.publish_llm_outcome(operation_context, started_at, response, step_type=ExecutionStepType.SYNTHESIS, valid_response= not response.tool_calls)
 
         state.execution.execution_times.llm_execution_time += (

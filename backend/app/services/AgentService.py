@@ -194,6 +194,12 @@ class AgentService:
                             execution_id,
                         )
 
+        self.logger.info(
+            "Emitting terminal event | execution_id=%s | event=%s",
+            execution_id,
+            type(terminal_event).__name__,
+        )
+        
         yield terminal_event
 
 
