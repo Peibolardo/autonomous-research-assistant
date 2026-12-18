@@ -27,9 +27,11 @@ def tool_executor(agent_client: TestClient) -> ToolExecutor:
     return executor
 
 
-def run_tool(executor: ToolExecutor, name: str, arguments: dict[str, object]) -> ToolResult:
+def run_tool(
+    executor: ToolExecutor, name: str, arguments: dict[str, object], max_output_tokens: int = 4000,
+) -> ToolResult:
     call = ToolCall(call_id="call-implementation", name=name, arguments=json.dumps(arguments))
-    return asyncio.run(executor.execute_tool(call))
+    return asyncio.run(executor.execute_tool(call, max_output_tokens))
 
 
 def test_calculator_returns_text(tool_executor: ToolExecutor) -> None:
@@ -112,7 +114,8 @@ def test_web_fetch_serializes_markdown(
     markdown = "é" * length
     tavily_client.extract.return_value = {"results": [{"url": SOURCE_URL, "raw_content": markdown}]}
 
-    result = run_tool(tool_executor, "web_fetch", {"url": SOURCE_URL})
+    # Keep the executor cap above the web fetch character limit for this test.
+    result = run_tool(tool_executor, "web_fetch", {"url": SOURCE_URL}, max_output_tokens=50_000)
 
     assert result.success and result.output is not None
     assert json.loads(result.output) == {

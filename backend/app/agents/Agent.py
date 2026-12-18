@@ -11,9 +11,12 @@ from openai.types.responses import FunctionToolParam, ResponseInputParam
 
 from app.client.LLMClient import LLMClient
 from app.config.AgentConfig import AgentConfig
+from app.config.EvaluationConfig import EvaluationConfig
 from app.config.ModelConfig import ModelConfig
 from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegistry
 from app.dto.agents.AgentResponse import AgentResponse
+from app.dto.evaluation.EvaluationContext import EvaluationContext
+from app.dto.evaluation.EvaluationResult import EvaluationResult
 from app.dto.llms.LLMRequest import LLMRequest
 from app.dto.llms.LLMResponse import LLMResponse
 from app.dto.tools.ToolBatch import ToolBatch
@@ -33,6 +36,7 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMProviderError,
     LLMRateLimitError,
 )
+from app.infraestructure.EvaluationService import EvaluationService
 from app.infraestructure.PublisherService import PublisherService
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
@@ -111,6 +115,16 @@ class Agent:
             self.llm_client, self.model_config, self.agent_config,
         )
 
+        # Initialize the evaluator
+        self.evaluation_config = EvaluationConfig()
+        self.evaluation_service = EvaluationService(
+            llm_client=self.llm_client,
+            evaluation_config=self.evaluation_config,
+            model_config=self.model_config,
+            estimator=self.token_estimator,
+            agent_config=self.agent_config,
+        )
+
 
     """
     Create fresh run state and execute the agent within its configured deadline.
@@ -174,25 +188,26 @@ class Agent:
             state.execution.finalize_timing(
                 perf_counter() - start_time
             )
+
         self.logger.info(
-            "Agent execution finished | "
-            "status=%s | "
-            "reason=%s | "
-            "iterations=%d | "
-            "tools=%d | "
-            "total_time=%.3fs | "
-            "llm_time=%.3fs | "
-            "tools_time=%.3fs | "
-            "overhead_time=%.3fs",
-            state.execution.status,
-            state.execution.termination_reason,
-            state.execution.iteration,
-            state.execution.tool_execution_count.total_tools,
-            state.execution.total_time,
-            state.execution.execution_times.llm_execution_time,
-            state.execution.execution_times.tools_execution_time,
-            state.execution.execution_times.overhead_execution_time,
-        )
+        "Agent execution finished | "
+        "status=%s | "
+        "reason=%s | "
+        "iterations=%d | "
+        "tools=%d | "
+        "total_time=%.3fs | "
+        "llm_time=%.3fs | "
+        "tools_time=%.3fs | "
+        "overhead_time=%.3fs",
+        state.execution.status,
+        state.execution.termination_reason,
+        state.execution.iteration,
+        state.execution.tool_execution_count.total_tools,
+        state.execution.total_time,
+        state.execution.execution_times.llm_execution_time,
+        state.execution.execution_times.tools_execution_time,
+        state.execution.execution_times.overhead_execution_time,
+    )
 
         return AgentMappers.build_agent_response(
             response=response, state=state.execution,
@@ -218,6 +233,7 @@ class Agent:
 
         # Initialize the tool repetition flag
         repetition_detected = False
+        response: LLMResponse | None = None
 
         for iteration in range(1, execution_limit + 1):
 
@@ -229,6 +245,9 @@ class Agent:
                 iteration == execution_limit,
             )
 
+            # Set the artifact_generated to False
+            artifact_generated = False
+
             repetition_detected = False
 
             remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
@@ -239,11 +258,15 @@ class Agent:
             # Use synthesis when the tool-enabled invocation cannot meet the output minimum.
             if available_output_tokens < self.agent_config.min_output_tokens:
 
-                self.logger.warning(
-                    "Insufficient execution token budget | remaining=%d | available_output=%d",
-                    remaining_budget,
-                    available_output_tokens,
-                )
+                # Preserve a generated report when the run has too little budget for another call.
+                if state.research.generated_document_ids and response is not None:
+
+                    state.execution.status = AgentStatus.COMPLETED
+                    state.execution.termination_reason = AgentTerminationReason.ARTIFACT_COMPLETION
+
+                    return response
+
+                self.logger.warning("Insufficient execution token budget | remaining=%d | available_output=%d", remaining_budget,available_output_tokens)
 
                 return await self._synthesize(
                     state,
@@ -272,6 +295,7 @@ class Agent:
             started_at = datetime.now(UTC)
             start_time = perf_counter()
 
+            # Publish the llm started 
             await publisher.publish_llm_started(operation_context)
 
             try:
@@ -362,7 +386,7 @@ class Agent:
                 }
 
                 executed_results = await self.tool_batch_executor.execute_batch(
-                    batch.allowed_calls, self.agent_config.max_concurrent_tool_calls, operation_contexts,  publisher
+                    batch.allowed_calls, self.agent_config.max_concurrent_tool_calls, operation_contexts,  publisher, self.agent_config.max_tool_output_tokens
                 )
 
             finally:
@@ -403,10 +427,39 @@ class Agent:
                 # Keep each tool result with the output items from this iteration.
                 iteration_items.append(ToolMappers.map_tool_result(result))
 
+                state.research.evidence.extend(ToolMappers.map_research_evidence(result))
+
+                # Keep the latest generated report for evaluation.
+                document = ToolMappers.map_generated_document(tool_call, result)
+
+                if document is not None:
+
+                    document_id, content = document
+
+                    state.research.generated_document_ids.append(document_id)
+                    state.research.latest_artifact_content = content
+
+                    artifact_generated = True
+
             repetition_detected = batch.repetition_detected
 
             # Store the completed iteration before checking the active context size.
             state.research.register_iteration(iteration_items, self.agent_config.recent_iterations_to_preserve)
+
+            if artifact_generated:
+
+                evaluation_result = await self._trigger_evaluation(state, publisher)
+
+                if evaluation_result is not None:
+
+                    if (evaluation_result.passed and evaluation_result.score >= self.evaluation_config.acceptance_threshold):
+
+                        state.execution.status = AgentStatus.COMPLETED
+                        state.execution.termination_reason = AgentTerminationReason.EVALUATION_PASSED
+
+                        return response
+
+                    state.research.evaluation_feedback = evaluation_result
 
             unsummarized_tokens = self.token_estimator.estimate_input_items_tokens(state.research.get_unsummarized_items())
 
@@ -420,11 +473,7 @@ class Agent:
 
         self.logger.warning("Agent reached its iteration limit of %d", execution_limit)
 
-        return await self._synthesize(
-                state,
-                AgentTerminationReason.ITERATION_LIMIT,
-                publisher,
-            )
+        return await self._synthesize(state, AgentTerminationReason.ITERATION_LIMIT, publisher)
 
 
     """
@@ -513,9 +562,7 @@ class Agent:
 
         await publisher.publish_iteration_started(state.execution)
 
-        self.logger.info(
-            "Starting synthesis | iteration=%d | reason=%s", state.execution.iteration, reason
-        )
+        self.logger.info("Starting synthesis | iteration=%d | reason=%s", state.execution.iteration, reason)
 
         request = LLMRequest(
             config=self.model_config,
@@ -545,6 +592,11 @@ class Agent:
             await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc), step_type=ExecutionStepType.SYNTHESIS)
             raise
 
+        except asyncio.CancelledError:
+
+            await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, error_code="cancelled", step_type=ExecutionStepType.SYNTHESIS)
+            raise
+
         await publisher.publish_llm_outcome(operation_context, started_at, response, step_type=ExecutionStepType.SYNTHESIS, valid_response= not response.tool_calls)
 
         state.execution.execution_times.llm_execution_time += (
@@ -570,17 +622,16 @@ class Agent:
     Admit calls in request order and block repetitions before changing run counters.
     """
     def _prepare_tool_batch(self, state: ExecutionState, tool_calls: list[ToolCall]) -> ToolBatch:
+
         batch = ToolBatch()
         admitted_counts: Counter[str] = Counter()
 
         for tool_call in tool_calls:
             fingerprint = ToolUtils.get_tool_fingerprint(tool_call)
-            if self.execution_policy.exceeds_repetition_limit(
-                state, fingerprint, admitted_counts[fingerprint]
-            ):
-                batch.rejected_results[tool_call.call_id] = (
-                    ToolUtils.build_repetition_result(tool_call)
-                )
+
+            if self.execution_policy.exceeds_repetition_limit(state, fingerprint, admitted_counts[fingerprint]):
+                batch.rejected_results[tool_call.call_id] =  ToolUtils.build_repetition_result(tool_call)
+
             else:
                 batch.allowed_calls.append(tool_call)
                 admitted_counts[fingerprint] += 1
@@ -663,7 +714,7 @@ class Agent:
         # The placeholder includes the summary prefix. Reserve space for its generated text.
         next_input_tokens = (
             self.token_estimator.estimate_request_tokens(self.model_config.system_prompt, next_context, tools)
-            + self.agent_config.summary_max_output_tokens
+            + self.agent_config.execution_summary_max_output_tokens
         )
 
         min_output_tokens = self.agent_config.min_output_tokens
@@ -691,7 +742,7 @@ class Agent:
 
         available_output_tokens = min(
             available_output_tokens,
-            self.agent_config.summary_max_output_tokens,
+            self.agent_config.execution_summary_max_output_tokens,
         )
 
         # Skip compression when the invocation cannot meet the output minimum.
@@ -732,6 +783,7 @@ class Agent:
         self.execution_policy.validate_token_budget(state.execution)
 
         summary = response.output_text
+
         if response.status != "completed" or not summary.strip() or response.tool_calls:
 
             # Report the rejected response while preserving the original context.
@@ -740,15 +792,15 @@ class Agent:
             return
 
         # Include the summary message and its prefix when comparing active context sizes.
-        previous_context_tokens = self.token_estimator.estimate_input_items_tokens(
-            state.research.build_context()
-        )
+        previous_context_tokens = self.token_estimator.estimate_input_items_tokens(state.research.build_context())
+
+        # Estimate how much tokens does the new compressed context has
         compressed_context_tokens = self.token_estimator.estimate_input_items_tokens(
             state.research.build_context(after_compression=True, replacement_summary=summary)
         )
 
+        # Check if we reduced the size correctly
         if compressed_context_tokens >= previous_context_tokens:
-
 
             await publisher.publish_llm_error(operation_context, started_at, response.execution_time, error_code="compression_not_applied", step_type=ExecutionStepType.CONTEXT_COMPRESSION, token_usage=response.usage,)
             self.logger.warning("Context compression did not reduce context size.")
@@ -766,13 +818,7 @@ class Agent:
             ),
         )
 
-        self.logger.info(
-            "Context compressed | previous_tokens=%d | "
-            "compressed_tokens=%d | reduced_context_tokens=%d",
-            previous_context_tokens,
-            compressed_context_tokens,
-            previous_context_tokens - compressed_context_tokens,
-        )
+        self.logger.info("Context compressed | previous_tokens=%d | compressed_tokens=%d | reduced_context_tokens=%d", previous_context_tokens, compressed_context_tokens, previous_context_tokens - compressed_context_tokens)
 
     """
     Map provider exceptions to public event codes without exposing exception details.
@@ -789,3 +835,90 @@ class Agent:
             return "rate_limit"
 
         return "provider"
+
+
+    """
+    Evaluate the latest generated report and record its outcome, timing, and token usage.
+    """
+    async def _trigger_evaluation(
+        self,
+        state: AgentState,
+        publisher: PublisherService,
+    ) -> EvaluationResult | None:
+
+        artifact_content = state.research.latest_artifact_content
+        
+        if artifact_content is None or (state.execution.evaluation_count >= self.evaluation_config.max_evaluations):
+            return None
+
+        # Use one operation ID for the evaluation start and outcome.
+        operation_context = state.execution.create_operation_context()
+
+        started_at = datetime.now(UTC)
+        start_time = perf_counter()
+
+        state.execution.evaluation_count += 1
+
+        await publisher.publish_llm_started(operation_context, step_type=ExecutionStepType.EVALUATION)
+
+        # Build the context from the current run's report and evidence.
+        evaluation_context = EvaluationContext(
+            request_message=state.research.request_message,
+            session_summary=state.research.session_summary,
+            research_summary=state.research.summary,
+            artifact_content=artifact_content,
+            evidence=state.research.evidence,
+        )
+
+        try:
+
+            outcome = await self.evaluation_service.evaluate_research_result(evaluation_context)
+
+            if outcome is None:
+                # Close the started step when the evaluation cannot fit within its input budget.
+                await publisher.publish_llm_error(
+                    operation_context, started_at, 0.0, "incomplete",
+                    step_type=ExecutionStepType.EVALUATION,
+                )
+                return None
+
+            evaluation_result, evaluation_response = outcome
+
+            state.execution.execution_times.llm_execution_time += (
+                evaluation_response.execution_time
+            )
+
+            # Record usage even when the evaluator returns an invalid response.
+            if evaluation_response.usage is not None:
+
+                state.execution.accumulate_usage(
+                    evaluation_response.usage
+                )
+
+            self.execution_policy.validate_token_budget(state.execution)
+
+            if evaluation_result is None:
+                error_code: Literal["incomplete", "invalid_response"] = (
+                    "incomplete" if evaluation_response.status == "incomplete" else "invalid_response"
+                )
+                await publisher.publish_llm_error(
+                    operation_context, started_at, evaluation_response.execution_time, error_code,
+                    step_type=ExecutionStepType.EVALUATION, token_usage=evaluation_response.usage,
+                )
+                return None
+
+            state.execution.evaluation_executions.append(evaluation_result)
+
+            await publisher.publish_evaluation_completed(operation_context, started_at, evaluation_response, evaluation_result,)
+
+            return evaluation_result
+
+        except (
+            LLMConnectionError,
+            LLMRateLimitError,
+            LLMProviderError,
+        ) as exc:
+
+            await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc), step_type=ExecutionStepType.EVALUATION)
+
+            return None

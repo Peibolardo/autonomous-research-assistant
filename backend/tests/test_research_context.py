@@ -89,7 +89,7 @@ def test_summary_service_rolls_forward_the_previous_summary_and_respects_caps(
 ) -> None:
     app = agent_client.app
     assert isinstance(app, FastAPI)
-    monkeypatch.setattr(app.state.agent_config, "summary_max_output_tokens", 64)
+    monkeypatch.setattr(app.state.agent_config, "execution_summary_max_output_tokens", 64)
     service = SummaryService(app.state.llm_client, app.state.model_config, app.state.agent_config)
     research = ResearchState(request_message="Original question")
     research.register_iteration([{

@@ -194,6 +194,12 @@ class AgentService:
                             execution_id,
                         )
 
+        self.logger.info(
+            "Emitting terminal event | execution_id=%s | event=%s",
+            execution_id,
+            type(terminal_event).__name__,
+        )
+        
         yield terminal_event
 
 
@@ -229,6 +235,7 @@ class AgentService:
     Read recent session documents that fit within the agent's artifact context budget.
     """
     async def build_artifact_context(self, session_id: UUID) -> str | None:
+        
         artifacts = await self.artifact_service.get_recent_artifacts_by_session_id(
             session_id, self.agent.agent_config.max_recent_artifacts,
         )

@@ -53,10 +53,11 @@ class ToolBatchExecutor:
     without interrupting other tasks.
 
     Concurrency limits and exclusive execution apply per batch.
+    Pass the same output token limit to both concurrent and sequential calls.
     Async concurrency does not imply parallel CPU execution.
     """
     async def execute_batch(
-        self, tool_calls: list[ToolCall], max_concurrent_calls: int, operation_contexts: dict[str, OperationContext], publisher: PublisherService
+        self, tool_calls: list[ToolCall], max_concurrent_calls: int, operation_contexts: dict[str, OperationContext], publisher: PublisherService, max_tool_output_tokens: int
     ) -> list[ToolResult]:
 
         if max_concurrent_calls < 1:
@@ -69,7 +70,7 @@ class ToolBatchExecutor:
         for supports_concurrency, calls in groupby(tool_calls, key=self._supports_concurrency):
             if supports_concurrency:
                 tasks = [
-                    asyncio.create_task(self._execute_with_semaphore(call, semaphore, operation_contexts[call.call_id], publisher,), )
+                    asyncio.create_task(self._execute_with_semaphore(call, semaphore, operation_contexts[call.call_id], publisher, max_tool_output_tokens), )
                     for call in calls
                 ]
 
@@ -85,7 +86,9 @@ class ToolBatchExecutor:
             else:
                 for call in calls:
                     results.append(
-                        await self._execute_tool(call, operation_contexts[call.call_id], publisher)
+                        await self._execute_tool(
+                            call, operation_contexts[call.call_id], publisher, max_tool_output_tokens,
+                        )
                     )
 
         return results
@@ -104,10 +107,10 @@ class ToolBatchExecutor:
     Execute one call while holding a slot in the concurrency limit.
     """
     async def _execute_with_semaphore(
-        self, tool_call: ToolCall, semaphore: asyncio.Semaphore, context: OperationContext, publisher: PublisherService
+        self, tool_call: ToolCall, semaphore: asyncio.Semaphore, context: OperationContext, publisher: PublisherService, max_tool_output_tokens: int
     ) -> ToolResult:
         async with semaphore:
-            return await self._execute_tool(tool_call, context, publisher)
+            return await self._execute_tool(tool_call, context, publisher, max_tool_output_tokens)
 
 
     """
@@ -118,6 +121,7 @@ class ToolBatchExecutor:
         tool_call: ToolCall,
         context: OperationContext,
         publisher: PublisherService,
+        max_tool_output_tokens: int
     ) -> ToolResult:
 
         started_at = datetime.now(UTC)
@@ -125,7 +129,7 @@ class ToolBatchExecutor:
         await publisher.publish_tool_started(context, tool_call)
 
         start_time = perf_counter()
-        result = await self.tool_executor.execute_tool(tool_call)
+        result = await self.tool_executor.execute_tool(tool_call, max_tool_output_tokens)
         execution_time = result.execution_time
         if execution_time is None:
             execution_time = perf_counter() - start_time

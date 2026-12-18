@@ -75,6 +75,7 @@ def test_generate_maps_response_and_forwards_parameters(
         tools=[],
         store=False,
         include=["reasoning.encrypted_content"],
+        text={"format": {"type": "text"}},
     )
 
 

@@ -63,7 +63,7 @@ class SummaryService:
         specific_system_prompt=self.SUMMARY_PROMPT,
         max_output_tokens=min(
             available_output_tokens,
-            self.agent_config.summary_max_output_tokens,
+            self.agent_config.execution_summary_max_output_tokens,
             ),
         )
 
@@ -80,15 +80,19 @@ class SummaryService:
         artifacts: list[dict[str, str]],
         token_estimator: TokenEstimator,
     ) -> str | None:
+        
         capabilities = ModelCapabilitiesRegistry().get_model_capabilities(self.model_config.model)
+
         output_tokens = min(
             self.agent_config.session_summary_max_output_tokens,
             self.model_config.max_output_tokens,
             capabilities.max_output_tokens,
         )
+
         input_budget = (
             capabilities.context_window - output_tokens - self.agent_config.input_safety_margin
         )
+
         if output_tokens <= 0 or input_budget <= 0:
             return None
 
@@ -105,14 +109,14 @@ class SummaryService:
                     "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
                 }
             ]
-            if token_estimator.estimate_request_tokens(self.SESSION_SUMMARY_PROMPT, items, []) > (
-                input_budget
-            ):
+            if token_estimator.estimate_request_tokens(self.SESSION_SUMMARY_PROMPT, items, []) > (input_budget):
                 return None
+            
             return items
 
         fields = text_fields
         items = build_input(fields)
+
         if items is None:
             # Find a shared character cap so every supplied text field can contribute.
             low, high = 1, max((len(text or "") for text in fields.values()), default=0)
