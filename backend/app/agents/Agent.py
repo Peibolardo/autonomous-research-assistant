@@ -189,6 +189,26 @@ class Agent:
                 perf_counter() - start_time
             )
 
+        self.logger.info(
+        "Agent execution finished | "
+        "status=%s | "
+        "reason=%s | "
+        "iterations=%d | "
+        "tools=%d | "
+        "total_time=%.3fs | "
+        "llm_time=%.3fs | "
+        "tools_time=%.3fs | "
+        "overhead_time=%.3fs",
+        state.execution.status,
+        state.execution.termination_reason,
+        state.execution.iteration,
+        state.execution.tool_execution_count.total_tools,
+        state.execution.total_time,
+        state.execution.execution_times.llm_execution_time,
+        state.execution.execution_times.tools_execution_time,
+        state.execution.execution_times.overhead_execution_time,
+    )
+
         return AgentMappers.build_agent_response(
             response=response, state=state.execution,
             research_summary=state.research.summary or None,
@@ -827,6 +847,7 @@ class Agent:
     ) -> EvaluationResult | None:
 
         artifact_content = state.research.latest_artifact_content
+        
         if artifact_content is None or (state.execution.evaluation_count >= self.evaluation_config.max_evaluations):
             return None
 

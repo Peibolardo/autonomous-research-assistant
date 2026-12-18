@@ -12,11 +12,11 @@ class OpenAISettings(BaseSettings):
     openai_api_key: SecretStr
 
     openai_timeout: float = Field(
-        default=30.0,
+        default=90.0,
         gt=0,
     )
 
     openai_max_retries: int = Field(
-        default=2,
+        default=1,
         ge=0,
     )

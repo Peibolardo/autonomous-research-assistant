@@ -107,10 +107,7 @@ class ToolExecutor:
 
         except json.JSONDecodeError:
             # Plain-text output.
-            return self.estimator.tokenize_and_truncate_result(
-                max_tool_output_tokens,
-                result,
-            )
+            return self.estimator.tokenize_and_truncate_result(max_tool_output_tokens, result)
 
         if isinstance(parsed_result, dict):
 
@@ -120,26 +117,33 @@ class ToolExecutor:
 
                 parsed_result["content"] = ""
 
-                metadata_tokens = self.estimator.count_tokens(
-                    json.dumps(parsed_result, ensure_ascii=False)
-                )
+                metadata_tokens = self.estimator.count_tokens(json.dumps(parsed_result, ensure_ascii=False))
 
-                available_content_tokens = max(
-                    0,
-                    max_tool_output_tokens - metadata_tokens,
-                )
+                available_content_tokens = max(0, max_tool_output_tokens - metadata_tokens)
 
-                parsed_result["content"] = (
-                    self.estimator.tokenize_and_truncate_result(
-                        available_content_tokens,
-                        content,
+                while True:
+
+                    parsed_result["content"] = (
+                        self.estimator.tokenize_and_truncate_result(available_content_tokens, content)
                     )
-                )
 
-                result = json.dumps(parsed_result, ensure_ascii=False)
+                    serialized_result = json.dumps(parsed_result, ensure_ascii=False)
 
-                if self.estimator.count_tokens(result) <= max_tool_output_tokens:
-                    return result
+                    output_tokens = self.estimator.count_tokens(serialized_result)
 
-        # Valid JSON fallback when the result cannot be safely reduced.
-        return json.dumps({"truncated": True})
+                    if output_tokens <= max_tool_output_tokens:
+                        return serialized_result
+
+                    if available_content_tokens == 0:
+                        break
+
+                    excess_tokens = output_tokens - max_tool_output_tokens
+
+                    available_content_tokens = max(
+                        0,
+                        available_content_tokens - excess_tokens,
+                    )
+
+        raise ToolExecutionError(
+            "Tool output cannot be safely truncated within the token limit."
+        )
