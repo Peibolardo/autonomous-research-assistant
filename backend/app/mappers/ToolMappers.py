@@ -44,7 +44,8 @@ class ToolMappers:
 
     """
     Serialize a tool result into a function_call_output item. Reuse the call ID
-    so the model can match the result to the original request.
+    so the model can match the result to the original request. Include the
+    truncation flag so it can tell when tool output was shortened.
     """
     @staticmethod
     def map_tool_result(result: ToolResult) -> FunctionCallOutput:
@@ -54,6 +55,7 @@ class ToolMappers:
             "call_id": result.call_id,
             "output": json.dumps({
                 "success": result.success,
+                "truncated": result.truncated,
                 "output": result.output,
                 "error": result.error,
             }),
@@ -63,9 +65,7 @@ class ToolMappers:
     Record a tool result with its iteration, outcome, and measured duration.
     """
     @staticmethod
-    def map_tool_metrics(
-        result: ToolResult, iteration: int, status: ToolExecutionStatus
-    ) -> ToolExecutionMetrics:
+    def map_tool_metrics(result: ToolResult, iteration: int, status: ToolExecutionStatus) -> ToolExecutionMetrics:
 
         return ToolExecutionMetrics(
             call_id=result.call_id,

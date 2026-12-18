@@ -108,4 +108,6 @@ def test_agent_returns_tool_result_to_model(
     assert next_input[2] == tool_call.model_dump(exclude_unset=True)
     assert next_input[3]["type"] == "function_call_output"
     assert next_input[3]["call_id"] == "call_calc"
-    assert json.loads(next_input[3]["output"]) == {"success": True, "output": "4.0", "error": None}
+    assert json.loads(next_input[3]["output"]) == {
+        "success": True, "output": "4.0", "error": None, "truncated": False,
+    }

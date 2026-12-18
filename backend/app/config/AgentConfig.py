@@ -8,6 +8,7 @@ Configure the execution limits for each agent run.
 - max_tool_calls: Maximum number of tool calls the run can execute.
 - max_identical_tool_calls: Maximum executions of the same tool with equivalent arguments.
 - max_concurrent_tool_calls: Maximum number of tool executions that may overlap.
+- max_tool_output_tokens: Token limit applied to each tool result.
 - max_total_tokens: Total token budget for the run.
 - timeout_seconds: Deadline for the run in seconds.
 - synthesis_token_budget: Token reserve used to decide when to switch to final synthesis.
@@ -29,12 +30,14 @@ class AgentConfig(BaseSettings):
     max_tool_calls: int = Field(default=20, validation_alias="MAX_TOOL_CALLS", gt=0)
     max_identical_tool_calls: int = Field(default=3, ge=1)
     max_concurrent_tool_calls: int = Field(default=5, ge=1)
+    max_tool_output_tokens: int = Field(default=4000, ge=1)
 
     max_total_tokens: int = Field(default=130_000, validation_alias="MAX_AGENT_TOKENS", gt=0 )
     synthesis_token_budget: int = Field(default=25_000, validation_alias="SYNTHEZISE_TOKENS", gt=0)
     min_output_tokens: int = Field(default=1024, gt=0)
     input_safety_margin: int = Field(default=2000, ge=0)
 
+    # Execution summary and compression limits
     execution_summary_max_output_tokens: int = 2000
     context_compression_threshold: int = 15000
     recent_iterations_to_preserve: int = Field(default=1, ge=0)

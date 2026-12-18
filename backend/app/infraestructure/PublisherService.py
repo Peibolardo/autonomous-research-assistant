@@ -281,6 +281,7 @@ class PublisherService:
             "incomplete",
             "invalid_response",
             "compression_not_applied",
+            "cancelled",
         ],
         step_type: ModelStepType = ExecutionStepType.LLM_INVOCATION,
         token_usage: TokenUsage | None = None,

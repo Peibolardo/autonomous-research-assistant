@@ -366,7 +366,7 @@ class Agent:
                 }
 
                 executed_results = await self.tool_batch_executor.execute_batch(
-                    batch.allowed_calls, self.agent_config.max_concurrent_tool_calls, operation_contexts,  publisher
+                    batch.allowed_calls, self.agent_config.max_concurrent_tool_calls, operation_contexts,  publisher, self.agent_config.max_tool_output_tokens
                 )
 
             finally:

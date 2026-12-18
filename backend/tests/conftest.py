@@ -17,6 +17,7 @@ from app.core.dependencies import (
     get_session_service,
 )
 from app.database.Database import Database
+from app.infraestructure.TokenEstimator import TokenEstimator
 from app.main import app
 from app.services.ArtifactService import ArtifactService
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
@@ -53,6 +54,11 @@ def tokenizer_encoding(monkeypatch: pytest.MonkeyPatch) -> tiktoken.Encoding:
     # Keep tokenizer setup offline while retaining real model lookup and tokenization.
     monkeypatch.setitem(tiktoken.registry.ENCODINGS, encoding.name, encoding)
     return encoding
+
+
+@pytest.fixture
+def tool_estimator(tokenizer_encoding: tiktoken.Encoding) -> TokenEstimator:
+    return TokenEstimator("gpt-6-luna")
 
 
 @pytest.fixture

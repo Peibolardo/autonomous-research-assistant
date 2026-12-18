@@ -84,7 +84,7 @@ class LLMErrorEvent(FinishedOperationEvent):
     status: Literal[ExecutionStepStatus.FAILED] = ExecutionStepStatus.FAILED
     error_code: Literal[
         "connection", "rate_limit", "provider", "incomplete",
-        "invalid_response", "compression_not_applied",
+        "invalid_response", "compression_not_applied", "cancelled",
     ]
     token_usage: TokenUsage | None = None
 

@@ -42,7 +42,7 @@ export type OperationEvent =
         status: 'failed'
         token_usage: TokenUsage | null
         error_code: 'connection' | 'rate_limit' | 'provider' | 'incomplete'
-            | 'invalid_response' | 'compression_not_applied'
+            | 'invalid_response' | 'compression_not_applied' | 'cancelled'
     })
     | (Operation & ToolOperation & { type: 'tool_started' })
     | (FinishedOperation & ToolOperation & {

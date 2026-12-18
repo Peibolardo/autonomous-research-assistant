@@ -58,4 +58,6 @@ async def execute_batch(
     """Assign operation contexts just as the agent does before admitting a batch."""
     state = ExecutionState(iteration=1)
     contexts = {call.call_id: state.create_operation_context() for call in calls}
-    return await executor.execute_batch(calls, limit, contexts, publisher or PublisherService())
+    return await executor.execute_batch(
+        calls, limit, contexts, publisher or PublisherService(), 4000,
+    )

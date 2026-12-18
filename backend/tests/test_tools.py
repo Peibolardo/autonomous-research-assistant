@@ -15,6 +15,7 @@ from app.exceptions.custom_exceptions.ToolsExceptions import (
     ToolExecutionError,
     ToolNotFoundError,
 )
+from app.infraestructure.TokenEstimator import TokenEstimator
 from app.tools.base.BaseTool import BaseTool
 from app.tools.base.ToolParameters import ToolParameters
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
@@ -161,7 +162,9 @@ def test_generated_definitions(registry: ToolRegistry) -> None:
     assert nested["required"] == ["text", "repeat"]
 
 
-def test_nonstrict_definition_keeps_local_validation(registry: ToolRegistry) -> None:
+def test_nonstrict_definition_keeps_local_validation(
+    registry: ToolRegistry, tool_estimator: TokenEstimator
+) -> None:
     class NonStrictEchoTool(EchoTool):
         name = "nonstrict_echo"
         strict = False
@@ -171,7 +174,7 @@ def test_nonstrict_definition_keeps_local_validation(registry: ToolRegistry) -> 
     assert tool.get_definition()["strict"] is False
     call = ToolCall(call_id="call-nonstrict", name=tool.name, arguments='{"text":"x","repeat":"1"}')
 
-    result = asyncio.run(ToolExecutor(registry).execute_tool(call))
+    result = asyncio.run(ToolExecutor(registry, tool_estimator).execute_tool(call, 4000))
 
     assert result.error == "Invalid tool arguments"
 
@@ -189,7 +192,7 @@ def test_registration_rejects_open_object_schema(registry: ToolRegistry) -> None
         tool.parameters.model_validate({"entries": {"example": "1"}})
 
 
-def test_valid_execution(registry: ToolRegistry) -> None:
+def test_valid_execution(registry: ToolRegistry, tool_estimator: TokenEstimator) -> None:
     batch = BatchTool()
     registry.register_tool(batch)
     call = ToolCall(
@@ -198,7 +201,7 @@ def test_valid_execution(registry: ToolRegistry) -> None:
         arguments='{"entries":[{"text":"a","repeat":2},{"text":"b","repeat":1}],"separator":"-"}',
     )
 
-    result = asyncio.run(ToolExecutor(registry).execute_tool(call))
+    result = asyncio.run(ToolExecutor(registry, tool_estimator).execute_tool(call, 4000))
 
     assert result.execution_time is not None and result.execution_time >= 0
     assert result == ToolResult(
@@ -218,9 +221,11 @@ def test_valid_execution(registry: ToolRegistry) -> None:
         '{"text":"x","repeat":2,"extra":"private input"}',
     ],
 )
-def test_invalid_arguments(registry: ToolRegistry, arguments: str) -> None:
+def test_invalid_arguments(
+    registry: ToolRegistry, arguments: str, tool_estimator: TokenEstimator
+) -> None:
     call = ToolCall(call_id="call-2", name="echo", arguments=arguments)
-    result = asyncio.run(ToolExecutor(registry).execute_tool(call))
+    result = asyncio.run(ToolExecutor(registry, tool_estimator).execute_tool(call, 4000))
 
     assert result == ToolResult(
         call_id=call.call_id, name=call.name, success=False, error="Invalid tool arguments"
@@ -228,9 +233,11 @@ def test_invalid_arguments(registry: ToolRegistry, arguments: str) -> None:
     assert result.output is None
 
 
-def test_unknown_tool_returns_unsuccessful_result(registry: ToolRegistry) -> None:
+def test_unknown_tool_returns_unsuccessful_result(
+    registry: ToolRegistry, tool_estimator: TokenEstimator
+) -> None:
     call = ToolCall(call_id="call-3", name="missing", arguments="{}")
-    result = asyncio.run(ToolExecutor(registry).execute_tool(call))
+    result = asyncio.run(ToolExecutor(registry, tool_estimator).execute_tool(call, 4000))
 
     assert result == ToolResult(
         call_id=call.call_id, name=call.name, success=False, error="Tool is not registered"
@@ -239,13 +246,13 @@ def test_unknown_tool_returns_unsuccessful_result(registry: ToolRegistry) -> Non
 
 
 def test_expected_execution_failure_hides_exception_details(
-    registry: ToolRegistry, caplog: pytest.LogCaptureFixture
+    registry: ToolRegistry, caplog: pytest.LogCaptureFixture, tool_estimator: TokenEstimator
 ) -> None:
     tool = FailingTool()
     registry.register_tool(tool)
     call = ToolCall(call_id="call-4", name=tool.name, arguments='{"text":"x","repeat":1}')
     with caplog.at_level(logging.WARNING):
-        result = asyncio.run(ToolExecutor(registry).execute_tool(call))
+        result = asyncio.run(ToolExecutor(registry, tool_estimator).execute_tool(call, 4000))
 
     assert result.execution_time is not None and result.execution_time >= 0
     assert result == ToolResult(
@@ -262,12 +269,12 @@ def test_expected_execution_failure_hides_exception_details(
     [(BrokenTool(), RuntimeError), (InvalidModelTool(), ValidationError)],
 )
 def test_unexpected_errors_propagate(
-    registry: ToolRegistry, tool: EchoTool, error: type[Exception]
+    registry: ToolRegistry, tool: EchoTool, error: type[Exception], tool_estimator: TokenEstimator
 ) -> None:
     registry.register_tool(tool)
     call = ToolCall(call_id="call-5", name=tool.name, arguments='{"text":"x","repeat":1}')
     with pytest.raises(error):
-        asyncio.run(ToolExecutor(registry).execute_tool(call))
+        asyncio.run(ToolExecutor(registry, tool_estimator).execute_tool(call, 4000))
 
 
 @pytest.mark.parametrize(
@@ -336,14 +343,14 @@ def test_builtin_function_schemas_use_openai_strict_mode(agent_client: TestClien
 
 
 def test_tool_batch_limits_concurrency_and_preserves_order(
-    registry: ToolRegistry, monkeypatch: pytest.MonkeyPatch
+    registry: ToolRegistry, monkeypatch: pytest.MonkeyPatch, tool_estimator: TokenEstimator
 ) -> None:
     class ConcurrentEchoTool(EchoTool):
         name = "concurrent_echo"
         supports_concurrency = True
 
     registry.register_tool(ConcurrentEchoTool())
-    executor = ToolExecutor(registry)
+    executor = ToolExecutor(registry, tool_estimator)
     batch_executor = ToolBatchExecutor(executor)
 
     async def run_batch() -> None:
@@ -352,7 +359,7 @@ def test_tool_batch_limits_concurrency_and_preserves_order(
         first_can_finish = asyncio.Event()
         peak_concurrency = 0
 
-        async def execute(call: ToolCall) -> ToolResult:
+        async def execute(call: ToolCall, _max_tool_output_tokens: int) -> ToolResult:
             nonlocal peak_concurrency
             if call.call_id == "serial":
                 assert not running

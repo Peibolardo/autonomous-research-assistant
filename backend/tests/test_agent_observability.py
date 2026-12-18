@@ -14,6 +14,7 @@ from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.enums.ToolExecutionStatus import ToolExecutionStatus
 from app.infraestructure.PublisherService import PublisherService
+from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.ToolMappers import ToolMappers
 from app.state.AgentState import AgentState
 from app.state.ExecutionState import ExecutionState
@@ -121,7 +122,7 @@ def test_registering_tool_outcomes_updates_metrics_without_spending_budget() -> 
 
 @pytest.mark.parametrize(("name", "arguments"), [("unknown", "{}"), ("calculator", "{}")])
 def test_uninvoked_tools_have_no_execution_time(
-    monkeypatch: pytest.MonkeyPatch, name: str, arguments: str
+    monkeypatch: pytest.MonkeyPatch, name: str, arguments: str, tool_estimator: TokenEstimator
 ) -> None:
     registry = ToolRegistry()
     registry.register_tool(CalculatorTool())
@@ -129,8 +130,8 @@ def test_uninvoked_tools_have_no_execution_time(
     monkeypatch.setattr("app.tools.ToolExecutor.perf_counter", timer)
 
     result = asyncio.run(
-        ToolExecutor(registry).execute_tool(
-            ToolCall(call_id="call", name=name, arguments=arguments)
+        ToolExecutor(registry, tool_estimator).execute_tool(
+            ToolCall(call_id="call", name=name, arguments=arguments), 4000,
         )
     )
 
@@ -139,11 +140,13 @@ def test_uninvoked_tools_have_no_execution_time(
     timer.assert_not_called()
 
 
-def test_individual_tool_timing_excludes_semaphore_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_individual_tool_timing_excludes_semaphore_wait(
+    monkeypatch: pytest.MonkeyPatch, tool_estimator: TokenEstimator
+) -> None:
     registry = ToolRegistry()
     calculator = CalculatorTool()
     registry.register_tool(calculator)
-    batch_executor = ToolBatchExecutor(ToolExecutor(registry))
+    batch_executor = ToolBatchExecutor(ToolExecutor(registry, tool_estimator))
     clock = 0.0
 
     async def verify() -> None:
@@ -153,11 +156,14 @@ def test_individual_tool_timing_excludes_semaphore_wait(monkeypatch: pytest.Monk
         async def watch_queue(
             call: ToolCall, semaphore: asyncio.Semaphore,
             context: OperationContext, publisher: PublisherService,
+            max_tool_output_tokens: int,
         ) -> ToolResult:
             if call.call_id == "second":
                 assert semaphore.locked()
                 queued.set()
-            return await execute_with_semaphore(call, semaphore, context, publisher)
+            return await execute_with_semaphore(
+                call, semaphore, context, publisher, max_tool_output_tokens,
+            )
 
         async def calculate(arguments: CalculatorParameters) -> str:
             nonlocal clock
@@ -299,6 +305,7 @@ def test_synthesis_serializes_accumulated_wall_time_and_ordered_tool_metrics(
     ]
     assert [item["call_id"] for item in outputs] == [call.call_id for call in calls]
     assert all(
-        set(json.loads(item["output"])) == {"success", "output", "error"} for item in outputs
+        set(json.loads(item["output"])) == {"success", "output", "error", "truncated"}
+        for item in outputs
     )
     save_document.assert_awaited_once()
