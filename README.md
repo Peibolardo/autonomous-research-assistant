@@ -6,9 +6,21 @@ The project progressively evolves from a single tool-using agent into an advance
 
 ## ⚙️ Current capabilities
 
-Phase 1.1 implements a FastAPI research endpoint backed by the OpenAI Responses API. The agent can search for sources, retrieve page content, perform calculations, and save a Markdown report. It validates tool arguments, feeds tool results back to the model, and stops when the model answers or the run reaches its iteration limit. Responses include iteration and tool-call counts and token usage when available.
+The Autonomous Research Assistant currently implements a stateful,single-agent research architecture with the following capabilities:
 
-## 🎯 What the project will do
+- Autonomous research through iterative LLM and tool execution.
+- Web search, page extraction, calculations, and Markdown report generation.
+- Concurrent tool execution with argument validation and repetition protection.
+- Context engineering through token budgeting and dynamic context compression.
+- Execution limits, early termination, timeouts, and tool output protection.
+- Persistent research sessions, execution history, artifacts, and long-term memory.
+- Real-time execution observability through Server-Sent Events (SSE).
+- Evidence-based artifact evaluation using structured LLM outputs.
+- Feedback-driven self-correction and quality-based termination.
+- An interactive research workspace with execution timelines, metrics,
+  evaluation results, and artifact visualization.
+  
+## 🎯 Project objectives
 
 As it evolves, the assistant is planned to:
 
@@ -20,8 +32,9 @@ As it evolves, the assistant is planned to:
 - Progress from a single agent loop to stateful workflows and specialized collaborating agents.
 - Preserve execution and research data in PostgreSQL as persistence is introduced.
 - Expose its capabilities through a FastAPI API with interactive Swagger documentation.
-- Provide an interactive research interface through Streamlit in later development phases.
-- - Expose internal tools and consume external capabilities through the Model Context Protocol (MCP).
+- Provide an interactive research interface through Vue.
+- Expose internal tools and consume external capabilities through the Model Context Protocol (MCP).
+- Automated artifact evaluation and feedback-driven refinement
 
 ## 🗺️ Learning and portfolio goals
 
@@ -42,7 +55,7 @@ This is a complementary learning project. Its purpose is to deepen Python and ag
 
 ## 🧭 Learning roadmap
 
-The project is organized into three levels and ten phases. Reliability, evaluation, and tool-safety controls will be introduced as soon as they are relevant, then strengthened as the system becomes more capable.
+The project is organized into three levels and ten main phases, with supplementary milestones introduced as the architecture evolves.
 
 ### Level 1 — Single Agent
 
@@ -53,9 +66,10 @@ The project is organized into three levels and ten phases. Reliability, evaluati
 | **1.1 — LLM Tool Calling** | Connect the model to Python tools | Tool definitions and function calling, parameter schemas, execution and result handling, error cases, and controlled tool access. |
 | **1.2 — Agent Loop** | Build the agent execution cycle | Model/tool iteration, action and observation handling, completion decisions, iteration limits, and stopping safely. |
 | **1.3 — Agent State & Memory** | Give a run useful context over time | Execution state, conversation context, persistence, and the distinction between short-lived context and longer-term memory. |
+| **1.3.5 — Research Interface & Agent Evaluation** | Provide an interactive research experience and introduce automated quality evaluation. | Frontend development, real-time SSE integration, execution visualization, artifact rendering, LLM-as-a-judge, structured evaluation, feedback-driven self-correction, quality-based termination and tool output protection. |
 | **1.4 —  Model Context Protocol (MCP)** | Expose and consume tools through a standardized protocol | MCP architecture, JSON-RPC, server and client development, tool discovery, remote tool execution, transport mechanisms, and integration of external tools into the agent. |
 
-**Outcome:** An independent, stateful research agent that can choose tools, use their results, manage execution reliably, and expose and consume tools through the Model Context Protocol (MCP).
+**Outcome:** An independent, stateful and observable research agent that can select tools, manage execution reliably, evaluate and refine its generated artifacts, and expose and consume tools through the Model Context Protocol (MCP).
 
 ### Level 2 — Advanced Agent
 
@@ -105,7 +119,10 @@ The planned conceptual boundaries are:
 - **Tools:** tool definitions, registry, validation, execution, and results.
 - **MCP Integration:** standardized tool exposure, external tool discovery, client-server communication, and integration with the existing tool execution infrastructure.
 - **Infrastructure:** OpenAI API integration, PostgreSQL persistence, and external web access.
-- **Presentation:** Swagger UI initially, followed by a dedicated Streamlit interface.
+- **Presentation:** Vue-based research workspace and Swagger API documentation.
+- **Evaluation:** Structured artifact assessment, evidence selection, corrective feedback, and quality-based termination.
+- **Observability:** Real-time execution events, operation metrics, evaluation results, and persisted execution history.
+- **Context Management:** Token estimation, execution budgets, context compression, session memory, and tool output protection.
 
 These are design boundaries that will evolve progressively as the project introduces new capabilities, rather than a fixed folder structure or an implementation commitment for every component from the beginning.
 
@@ -136,14 +153,17 @@ This approach preserves the modular monolith architecture while enabling interop
 | **Tavily** | — | Web search and page extraction |
 | **MCP Python SDK** | Planned | MCP server and client development, standardized tool discovery and execution, introduced in Phase 1.4 |
 | **LangGraph** | Planned | Advanced workflow orchestration, introduced at Level 2 |
-| **PostgreSQL** | Planned | Persistence for research and execution data |
-| **Streamlit** | Planned | Interactive research assistant interface |
+| **PostgreSQL** | 16 |	Research session, execution step and artifact metadata persistence |
+| **SQLAlchemy** | 2.x | Asynchronous ORM and database access |
+| **Alembic** | - | Database schema migrations |
 | **pytest** | 9.2.0 | Automated testing |
 | **HTTPX2** | — | API integration testing |
 | **Ruff** | 0.17.6 | Linting and code formatting |
 | **mypy** | 2.4.1 | Static type checking |
 | **Python logging** | Standard library | Centralized application logging |
-| **Docker** | Planned | Reproducible runtime and deployment |
+| **Docker & Docker Compose** | - | Containerized development environment and service management |
+| **Vue.js** | 3 | 	Interactive research workspace |
+| **Tiktoken** | - |	Token estimation and tool output truncation |
 
 Project dependencies and development tool configurations are managed through `backend/pyproject.toml`. Exact resolved dependency versions are maintained in `backend/uv.lock`, ensuring reproducible development environments.
 
@@ -210,14 +230,6 @@ The application is available at `http://localhost:8000`.
 | Run the agent | `POST http://localhost:8000/agent/run` |
 
 The `--reload` option enables automatic application reloading during development.
-
-Send a research request from Swagger UI or with curl:
-
-```bash
-curl -N -X POST http://localhost:8000/agent/run \
-  -H 'Content-Type: application/json' \
-  -d '{"message":"Find two sources on battery recycling and summarize the findings."}'
-```
 
 ### Research workspace
 
@@ -319,13 +331,32 @@ The next run can use the previous summary if an update is still pending. Updates
 session are serialized within one application process. Pending updates can be lost when the
 process stops, and separate application workers do not coordinate their updates.
 
+## 📚 Technical documentation
+
+Each completed milestone includes detailed documentation covering
+theoretical foundations, architecture, implementation decisions,
+validation, limitations, and lessons learned.
+
+### Development milestones
+
+- [Phase 1.1 — LLM Tool Calling](docs/phase-1.1-llm-tool-calling.md)
+- [Phase 1.2 — Agent Loop](docs/phase-1.2.md)
+- [Phase 1.3 — Agent State & Memory](docs/phase_1.3.md)
+- [Phase 1.3.5 — Research Interface & Agent Evaluation](docs/phase_1.3.5.md)
+
+### Additional documentation
+
+- [Frontend Implementation](docs/frontend-implementation.md)
+- [Python & Agent Engineering Developer Reference](docs/Python-and-Agent-Engineering-Developer-Reference.md)
+
 ## 🔄 Current Status
 
 **v1.4 — Model Context Protocol (MCP)** *(in progress)*
  
 - ✅ v1.1 complete — Connect the model to Python tools | Tool definitions and function calling, parameter schemas, execution and result handling, error cases, and controlled tool access.
 - ✅ v1.2 complete — Build the agent execution cycle | Model/tool iteration, action and observation handling, completion decisions, iteration limits, and stopping safely.
-- ✅ v1.3 in progress — Give a run useful context over time | Execution state, conversation context, persistence, and the distinction between short-lived context and longer-term memory.
+- ✅ v1.3 complete — Give a run useful context over time | Execution state, conversation context, persistence, and the distinction between short-lived context and longer-term memory.
+- ✅ v1.3.5 complete — Frontend development, real-time SSE integration, execution visualization, artifact rendering, LLM-as-a-judge, structured evaluation, feedback-driven self-correction, quality-based termination and tool output protection.
 - 🔄 v1.4 in progress — Expose and consume tools through a standardized protocol | MCP architecture, JSON-RPC, server and client development, tool discovery, remote tool execution, transport mechanisms, and integration of external tools into the agent.
 
 
