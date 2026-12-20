@@ -163,7 +163,6 @@ This approach preserves the modular monolith architecture while enabling interop
 | **Python logging** | Standard library | Centralized application logging |
 | **Docker & Docker Compose** | - | Containerized development environment and service management |
 | **Vue.js** | 3 | 	Interactive research workspace |
-| **Vue.js** | 3 | 	Interactive research workspace |
 | **Tiktoken** | - |	Token estimation and tool output truncation |
 
 Project dependencies and development tool configurations are managed through `backend/pyproject.toml`. Exact resolved dependency versions are maintained in `backend/uv.lock`, ensuring reproducible development environments.
@@ -231,14 +230,6 @@ The application is available at `http://localhost:8000`.
 | Run the agent | `POST http://localhost:8000/agent/run` |
 
 The `--reload` option enables automatic application reloading during development.
-
-Send a research request from Swagger UI or with curl:
-
-```bash
-curl -N -X POST http://localhost:8000/agent/run \
-  -H 'Content-Type: application/json' \
-  -d '{"message":"Find two sources on battery recycling and summarize the findings."}'
-```
 
 ### Research workspace
 
