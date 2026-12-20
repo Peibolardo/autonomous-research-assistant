@@ -15,6 +15,7 @@ from app.config.TavilySettings import TavilySettings
 from app.core.config import Settings
 from app.database.Database import Database
 from app.infraestructure.SummaryService import SummaryService
+from app.infraestructure.TokenEstimator import TokenEstimator
 from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
@@ -34,6 +35,8 @@ Initialize the PostgreSQL connection pool and both shared SDK clients at startup
 
 Verify the database connection before opening the SDK clients. Use OpenAIClient
 for LLM requests and share AsyncTavilyClient between web search and web fetch.
+
+Use the configured model tokenizer to cap tool output in the shared executor.
 
 Publish the database, LLM client, configurations, registry, executor, and shared
 session memory service through app.state.
@@ -90,7 +93,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             app.state.model_config = model_config
             app.state.agent_config = agent_config
             app.state.tool_registry = tool_registry
-            app.state.tool_executor = ToolExecutor(tool_registry)
+            app.state.tool_executor = ToolExecutor(tool_registry, TokenEstimator(model_config.model))
             app.state.database = database
 
             logger.info("OpenAI client initialized with model %s", model_config.model)

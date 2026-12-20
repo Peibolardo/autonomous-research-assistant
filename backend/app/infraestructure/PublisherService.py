@@ -4,9 +4,11 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
+from app.dto.evaluation.EvaluationResult import EvaluationResult
 from app.dto.events.ExecutionEvent import (
     ArtifactCreatedEvent,
     ContextCompressedEvent,
+    EvaluationEvent,
     ExecutionEvent,
     IterationStartedEvent,
     LLMCompletedEvent,
@@ -279,6 +281,7 @@ class PublisherService:
             "incomplete",
             "invalid_response",
             "compression_not_applied",
+            "cancelled",
         ],
         step_type: ModelStepType = ExecutionStepType.LLM_INVOCATION,
         token_usage: TokenUsage | None = None,
@@ -295,6 +298,30 @@ class PublisherService:
                 execution_time=execution_time,
                 error_code=error_code,
                 token_usage=token_usage,
+            )
+        )
+
+    """
+    Publish a completed evaluation using the same operation ID as its start event.
+    """
+    async def publish_evaluation_completed(
+        self,
+        context: OperationContext,
+        started_at: datetime,
+        response: LLMResponse,
+        evaluation_result: EvaluationResult,
+    ) -> None:
+
+        await self.publish(
+            EvaluationEvent(
+                execution_id=context.execution_id,
+                iteration=context.iteration,
+                step_id=context.step_id,
+                sequence=context.sequence,
+                started_at=started_at,
+                execution_time=response.execution_time,
+                token_usage=response.usage,
+                evaluation_result=evaluation_result,
             )
         )
     

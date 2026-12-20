@@ -1,4 +1,8 @@
-from openai.types.responses import FunctionToolParam, ResponseInputParam
+from openai.types.responses import (
+    FunctionToolParam,
+    ResponseFormatTextJSONSchemaConfigParam,
+    ResponseInputParam,
+)
 from pydantic import BaseModel, Field
 
 from app.config.ModelConfig import ModelConfig
@@ -14,6 +18,7 @@ Represent one model invocation in the agent loop.
   Defaults to an empty list.
 - max_output_tokens: Output token limit calculated for this invocation.
 - specific_system_prompt: Optional system instructions for this invocation.
+- specific_response_format: Optional JSON schema for structured output. Defaults to plain text.
 """
 class LLMRequest(BaseModel):
 
@@ -30,3 +35,5 @@ class LLMRequest(BaseModel):
     max_output_tokens: int
 
     specific_system_prompt: str | None = None
+
+    specific_response_format: ResponseFormatTextJSONSchemaConfigParam | None = None

@@ -7,3 +7,4 @@ class ExecutionStepType(StrEnum):
     TOOL_EXECUTION = "tool_execution"
     CONTEXT_COMPRESSION = "context_compression"
     SYNTHESIS = "synthesis"
+    EVALUATION = "evaluation"

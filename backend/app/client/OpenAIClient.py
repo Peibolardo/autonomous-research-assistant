@@ -2,6 +2,7 @@ import logging
 from time import perf_counter
 
 from openai import APIConnectionError, APIError, AsyncOpenAI, RateLimitError
+from openai.types.responses import ResponseTextConfigParam
 
 from app.dto.llms.LLMRequest import LLMRequest
 from app.dto.llms.LLMResponse import LLMResponse
@@ -27,6 +28,7 @@ class OpenAIClient:
     Sends the input items, tool definitions, and output token limit for this invocation.
     Uses invocation-specific instructions when supplied and the model configuration otherwise.
     Takes reasoning effort from the model configuration.
+    Requests structured output when the invocation supplies a JSON schema.
     Uses store=False for caller-managed context and requests encrypted reasoning
     content so the caller can carry reasoning items into a later request.
 
@@ -39,6 +41,9 @@ class OpenAIClient:
 
             self.logger.info("Starting LLM invocation | model=%s | reasoning_effort=%s", request.config.model, request.config.reasoning_effort)
 
+            text: ResponseTextConfigParam = {
+                "format": request.specific_response_format or {"type": "text"},
+            }
             start_time = perf_counter()
             response = await self.client.responses.create(
                 model=request.config.model,
@@ -54,6 +59,7 @@ class OpenAIClient:
                 # Encrypted reasoning can be reused when storage is disabled.
                 store=False,
                 include=["reasoning.encrypted_content"],
+                text=text,
             )
 
             execution_time = perf_counter() - start_time

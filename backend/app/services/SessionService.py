@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.dto.agents.AgentResponse import AgentResponse
 from app.dto.persistence.ArtifactDTO import ArtifactDTO
 from app.dto.persistence.SessionDTO import SessionCreate, SessionDTO
+from app.dto.persistence.SessionUpdateDTO import SessionUpdate
 from app.exceptions.custom_exceptions.PersistenceExceptions import (
     ArtifactFileNotFoundError,
     SessionNotFoundError,
@@ -120,6 +121,8 @@ class SessionService:
         response: AgentResponse,
         artifacts: list[ArtifactDTO],
     ) -> None:
+
+        # Check if the services are initialized
         if self.summary_service is None or self.artifact_service is None:
             return
 
@@ -128,15 +131,19 @@ class SessionService:
             try:
                 session = await self.get_session(session_id)
                 new_artifacts: list[dict[str, str]] = []
+
                 for artifact in artifacts:
                     try:
                         content = await self.artifact_service.read_artifact_content(artifact)
+
                     except (ArtifactFileNotFoundError, OSError, UnicodeError):
                         self.logger.warning(
                             "Skipping unreadable session summary artifact | session_id=%s",
                             session_id,
                         )
+
                         continue
+
                     new_artifacts.append({
                         "filename": artifact.filename,
                         "reference": artifact.file_path,
@@ -164,7 +171,29 @@ class SessionService:
 
                 async with self.session_factory.begin() as db:
                     updated = await SessionRepository(db).update_summary(session_id, summary)
+
                     if not updated:
                         raise SessionNotFoundError("Session not found.")
+                    
             except Exception:
                 self.logger.exception("Session summary update failed | session_id=%s", session_id)
+
+
+    """
+    Commit the session title change and raise a not-found error if the session is missing.
+    """
+    async def update_session(self, session_id: UUID, request: SessionUpdate) -> SessionDTO:
+
+        async with self.session_factory.begin() as db:
+
+            session = await SessionRepository(db).update_title(
+                session_id,
+                request.title,
+            )
+
+            if session is None:
+                raise SessionNotFoundError("Session not found.")
+
+            result = PersistenceMappers.to_session_dto(session)
+
+        return result

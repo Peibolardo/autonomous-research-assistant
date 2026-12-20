@@ -51,3 +51,17 @@ class SessionRepository(BaseRepository[Session]):
             .returning(Session.id)
         )
         return await self.db.scalar(stmt) is not None
+
+    """
+    Update the title and return the updated session, or None if the ID is missing.
+    """
+    async def update_title(self, session_id: UUID, title: str) -> Session | None:
+
+        stmt = (
+            update(Session)
+            .where(Session.id == session_id)
+            .values(title=title)
+            .returning(Session)
+        )
+
+        return await self.db.scalar(stmt)

@@ -6,6 +6,7 @@ from pydantic import JsonValue
 from app.dto.agents.AgentResponse import AgentResponse
 from app.dto.events.ExecutionEvent import (
     ContextCompressedEvent,
+    EvaluationEvent,
     FinishedOperationEvent,
     LLMErrorEvent,
     ToolCompletedEvent,
@@ -141,6 +142,11 @@ class PersistenceMappers:
 
         if isinstance(event, ContextCompressedEvent):
             output_data["reduced_context_tokens"] = event.reduced_context_tokens
+
+        # Save the structured evaluation result with its execution step.
+        if isinstance(event, EvaluationEvent):
+            output_data["evaluation_result"] = event.evaluation_result.model_dump(mode="json")
+
 
         data["input_data"] = input_data or None
         data["output_data"] = output_data or None

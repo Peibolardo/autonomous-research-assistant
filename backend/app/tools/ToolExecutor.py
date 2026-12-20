@@ -1,3 +1,4 @@
+import json
 import logging
 from time import perf_counter
 
@@ -10,6 +11,7 @@ from app.exceptions.custom_exceptions.ToolsExceptions import (
     ToolNotFoundError,
     ToolValidationError,
 )
+from app.infraestructure.TokenEstimator import TokenEstimator
 from app.tools.ToolRegistry import ToolRegistry
 
 """
@@ -18,20 +20,22 @@ Return each outcome with the call ID supplied by the caller.
 """
 class ToolExecutor:
     """
-    Keep the shared tool registry and initialize the module logger.
+    Keep the tool registry and tokenizer used to cap tool output.
     """
-    def __init__(self, registry: ToolRegistry) -> None:
+    def __init__(self, registry: ToolRegistry, estimator: TokenEstimator) -> None:
+
         self.logger = logging.getLogger(__name__)
         self.registry = registry
+        self.estimator = estimator
 
     """
     Look up the requested tool, parse and validate its JSON arguments with its
     parameter model, and await execution. Return the text output on success.
     Unknown tools, invalid arguments, and expected execution failures return
     a failed ToolResult with a public message. Unexpected exceptions propagate.
-    Measure execution in seconds only after the tool has passed validation.
+    Measure execution in seconds after validation and cap the successful output.
     """
-    async def execute_tool(self, call: ToolCall) -> ToolResult:
+    async def execute_tool(self, call: ToolCall, max_tool_output_tokens: int) -> ToolResult:
         start_time: float | None = None
         try:
             tool = self.registry.get_tool(call.name)
@@ -47,6 +51,20 @@ class ToolExecutor:
             result = await tool.execute(arguments)
             execution_time: float | None = perf_counter() - start_time
 
+            output_tokens = self.estimator.count_tokens(result)
+
+            truncated = output_tokens > max_tool_output_tokens
+
+            if truncated:
+
+                self.logger.info(
+                        "Truncating tool output | tool=%s | original_tokens=%d | limit=%d",
+                        tool.name,
+                        output_tokens,
+                        max_tool_output_tokens,
+                    )
+                result = self._truncate_tool_output(result ,max_tool_output_tokens)
+
             self.logger.info("Tool executed successfully: %s", tool.name)
 
             return ToolResult(
@@ -54,6 +72,7 @@ class ToolExecutor:
                 name=call.name,
                 success=True,
                 output=result,
+                truncated=truncated,
                 execution_time=execution_time,
             )
 
@@ -72,3 +91,59 @@ class ToolExecutor:
                 error=exc.public_message,
                 execution_time=execution_time,
             )
+
+
+    """
+    Shorten tool text and preserve JSON metadata when the content field can be reduced.
+    """
+    def _truncate_tool_output(
+        self,
+        result: str,
+        max_tool_output_tokens: int,
+    ) -> str:
+
+        try:
+            parsed_result = json.loads(result)
+
+        except json.JSONDecodeError:
+            # Plain-text output.
+            return self.estimator.tokenize_and_truncate_result(max_tool_output_tokens, result)
+
+        if isinstance(parsed_result, dict):
+
+            content = parsed_result.get("content")
+
+            if isinstance(content, str):
+
+                parsed_result["content"] = ""
+
+                metadata_tokens = self.estimator.count_tokens(json.dumps(parsed_result, ensure_ascii=False))
+
+                available_content_tokens = max(0, max_tool_output_tokens - metadata_tokens)
+
+                while True:
+
+                    parsed_result["content"] = (
+                        self.estimator.tokenize_and_truncate_result(available_content_tokens, content)
+                    )
+
+                    serialized_result = json.dumps(parsed_result, ensure_ascii=False)
+
+                    output_tokens = self.estimator.count_tokens(serialized_result)
+
+                    if output_tokens <= max_tool_output_tokens:
+                        return serialized_result
+
+                    if available_content_tokens == 0:
+                        break
+
+                    excess_tokens = output_tokens - max_tool_output_tokens
+
+                    available_content_tokens = max(
+                        0,
+                        available_content_tokens - excess_tokens,
+                    )
+
+        raise ToolExecutionError(
+            "Tool output cannot be safely truncated within the token limit."
+        )

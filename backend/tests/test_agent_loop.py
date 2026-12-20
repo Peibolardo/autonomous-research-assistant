@@ -106,7 +106,9 @@ def test_agent_feeds_back_multiple_tools_and_recovers_on_a_later_iteration(
     ]:
         assert item["type"] == "function_call_output"
         assert item["call_id"] == call_id
-        assert json.loads(item["output"]) == expected
+        output = json.loads(item["output"])
+        assert output.pop("truncated") is False
+        assert output == expected
 
     # The third request still includes the earlier tool calls and their results.
     assert third_input[2:6] == second_input[2:6]
@@ -122,7 +124,7 @@ def test_agent_reserves_the_last_model_turn_for_synthesis(
     app = agent_client.app
     assert isinstance(app, FastAPI)
 
-    async def successful_tool(call: ToolCall) -> ToolResult:
+    async def successful_tool(call: ToolCall, _max_tool_output_tokens: int) -> ToolResult:
         return ToolResult(call_id=call.call_id, name=call.name, success=True, output="2.0")
 
     execute_tool = AsyncMock(side_effect=successful_tool)
@@ -221,7 +223,7 @@ def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
     )
     client.generate.side_effect = [first, middle, final, final.model_copy(update={"usage": None})]
 
-    async def successful_tool(call: ToolCall) -> ToolResult:
+    async def successful_tool(call: ToolCall, _max_tool_output_tokens: int) -> ToolResult:
         return ToolResult(call_id=call.call_id, name=call.name, success=True, output="ok")
 
     monkeypatch.setattr(
@@ -599,7 +601,7 @@ def test_compression_reserves_next_research_invocation(
     agent.capabilities = agent.capabilities.model_copy(update={"context_window": context_window})
     monkeypatch.setattr(agent.agent_config, "max_total_tokens", remaining_budget + 60 + 40)
     monkeypatch.setattr(agent.agent_config, "min_output_tokens", 20)
-    monkeypatch.setattr(agent.agent_config, "summary_max_output_tokens", 30)
+    monkeypatch.setattr(agent.agent_config, "execution_summary_max_output_tokens", 30)
 
     research = ResearchState(
         request_message="Research question", summary="Prior summary to replace",
@@ -675,7 +677,7 @@ def compression_agent(
         tool_executor=app.state.tool_executor,
     )
     monkeypatch.setattr(agent.agent_config, "min_output_tokens", 20)
-    monkeypatch.setattr(agent.agent_config, "summary_max_output_tokens", 30)
+    monkeypatch.setattr(agent.agent_config, "execution_summary_max_output_tokens", 30)
     return agent, client
 
 

@@ -79,7 +79,7 @@ def test_different_compatible_tools_share_a_group_and_reuse_a_permit(
             make_call("waiting", "calculator"),
         ]
 
-        async def execute(call: ToolCall) -> ToolResult:
+        async def execute(call: ToolCall, _max_tool_output_tokens: int) -> ToolResult:
             if call.call_id == "first":
                 first_started.set()
                 await waiting_started.wait()
@@ -120,7 +120,7 @@ def test_calls_run_sequentially_at_limit_one_or_when_exclusive(
     started: list[str] = []
     finished: list[str] = []
 
-    async def execute(call: ToolCall) -> ToolResult:
+    async def execute(call: ToolCall, _max_tool_output_tokens: int) -> ToolResult:
         assert started == finished
         started.append(call.call_id)
         await asyncio.sleep(0)
@@ -143,7 +143,7 @@ def test_unexpected_error_cancels_siblings_and_prevents_later_groups(
         sibling_cleaned = asyncio.Event()
         started: list[str] = []
 
-        async def execute(call: ToolCall) -> ToolResult:
+        async def execute(call: ToolCall, _max_tool_output_tokens: int) -> ToolResult:
             started.append(call.call_id)
             if call.call_id == "sibling":
                 sibling_started.set()
@@ -183,16 +183,19 @@ def test_parent_cancellation_cleans_up_running_and_waiting_tasks(
         async def track_task(
             call: ToolCall, semaphore: asyncio.Semaphore,
             context: OperationContext, publisher: PublisherService,
+            max_tool_output_tokens: int,
         ) -> ToolResult:
             if call.call_id == "queued":
                 assert semaphore.locked()
                 waiting.set()
             try:
-                return await execute_with_semaphore(call, semaphore, context, publisher)
+                return await execute_with_semaphore(
+                    call, semaphore, context, publisher, max_tool_output_tokens,
+                )
             finally:
                 cleaned.add(call.call_id)
 
-        async def execute(call: ToolCall) -> ToolResult:
+        async def execute(call: ToolCall, _max_tool_output_tokens: int) -> ToolResult:
             started.add(call.call_id)
             active.set()
             await asyncio.Event().wait()
@@ -228,7 +231,7 @@ def test_global_agent_timeout_interrupts_the_concurrent_batch(
     started: set[str] = set()
     cleaned: set[str] = set()
 
-    async def execute(call: ToolCall) -> ToolResult:
+    async def execute(call: ToolCall, _max_tool_output_tokens: int) -> ToolResult:
         started.add(call.call_id)
         try:
             await asyncio.Event().wait()

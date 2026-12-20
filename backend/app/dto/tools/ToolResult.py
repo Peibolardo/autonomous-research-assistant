@@ -4,7 +4,8 @@ from pydantic import BaseModel, StrictStr, model_validator
 
 """
 Record a tool invocation's outcome with its original call ID and tool name.
-Successful calls carry text output. Failed calls carry an error message.
+Successful calls carry text output and indicate whether it was shortened.
+Failed calls carry an error message.
 """
 class ToolResult(BaseModel):
     call_id: str
@@ -12,6 +13,7 @@ class ToolResult(BaseModel):
     success: bool
     output: StrictStr | None = None
     error: StrictStr | None = None
+    truncated: bool = False
 
     execution_time: float | None = None
 

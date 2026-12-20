@@ -21,6 +21,7 @@ from app.dto.tools.ToolResult import ToolResult
 from app.enums.ExecutionStepType import ExecutionStepType
 from app.infraestructure.PublisherService import PublisherService
 from app.infraestructure.SerializeService import SerializeService
+from app.infraestructure.TokenEstimator import TokenEstimator
 from app.state.ExecutionState import ExecutionState
 from app.tools.implementations.document_generator.DocumentGeneratorResult import (
     DocumentGeneratorResult,
@@ -87,7 +88,7 @@ def test_publisher_drains_fifo_and_correlates_sse_operations() -> None:
 
 @pytest.mark.parametrize("case", ["success", "write_failure", "invalid_metadata"])
 def test_exclusive_document_tool_publishes_only_valid_artifacts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, tool_estimator: TokenEstimator,
 ) -> None:
     async def verify() -> None:
         storage = tmp_path / "existing-file" if case == "write_failure" else tmp_path
@@ -96,7 +97,7 @@ def test_exclusive_document_tool_publishes_only_valid_artifacts(
         tool = DocumentGeneratorTool(storage)
         registry = ToolRegistry()
         registry.register_tool(tool)
-        executor = ToolBatchExecutor(ToolExecutor(registry))
+        executor = ToolBatchExecutor(ToolExecutor(registry, tool_estimator))
         call = ToolCall(
             call_id="document", name=tool.name, arguments='{"title":"Report","content":"# Report"}',
         )

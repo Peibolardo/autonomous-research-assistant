@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from openai.types.responses import Response, ResponseFunctionToolCall
+from openai.types.responses import Response, ResponseFunctionToolCall, ResponseOutputMessage
 from stream_support import done_payload, execute_batch
 
 from app.dto.events.OperationContext import OperationContext
@@ -14,6 +14,7 @@ from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.enums.ToolExecutionStatus import ToolExecutionStatus
 from app.infraestructure.PublisherService import PublisherService
+from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.ToolMappers import ToolMappers
 from app.state.AgentState import AgentState
 from app.state.ExecutionState import ExecutionState
@@ -50,6 +51,9 @@ def test_agent_state_initializes_independent_execution_and_research_state() -> N
         "unsummarized_items": [],
         "execution_history": [],
         "generated_document_ids": [],
+        "latest_artifact_content": None,
+        "evidence": [],
+        "evaluation_feedback": None,
     }
 
 
@@ -118,7 +122,7 @@ def test_registering_tool_outcomes_updates_metrics_without_spending_budget() -> 
 
 @pytest.mark.parametrize(("name", "arguments"), [("unknown", "{}"), ("calculator", "{}")])
 def test_uninvoked_tools_have_no_execution_time(
-    monkeypatch: pytest.MonkeyPatch, name: str, arguments: str
+    monkeypatch: pytest.MonkeyPatch, name: str, arguments: str, tool_estimator: TokenEstimator
 ) -> None:
     registry = ToolRegistry()
     registry.register_tool(CalculatorTool())
@@ -126,8 +130,8 @@ def test_uninvoked_tools_have_no_execution_time(
     monkeypatch.setattr("app.tools.ToolExecutor.perf_counter", timer)
 
     result = asyncio.run(
-        ToolExecutor(registry).execute_tool(
-            ToolCall(call_id="call", name=name, arguments=arguments)
+        ToolExecutor(registry, tool_estimator).execute_tool(
+            ToolCall(call_id="call", name=name, arguments=arguments), 4000,
         )
     )
 
@@ -136,11 +140,13 @@ def test_uninvoked_tools_have_no_execution_time(
     timer.assert_not_called()
 
 
-def test_individual_tool_timing_excludes_semaphore_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_individual_tool_timing_excludes_semaphore_wait(
+    monkeypatch: pytest.MonkeyPatch, tool_estimator: TokenEstimator
+) -> None:
     registry = ToolRegistry()
     calculator = CalculatorTool()
     registry.register_tool(calculator)
-    batch_executor = ToolBatchExecutor(ToolExecutor(registry))
+    batch_executor = ToolBatchExecutor(ToolExecutor(registry, tool_estimator))
     clock = 0.0
 
     async def verify() -> None:
@@ -150,11 +156,14 @@ def test_individual_tool_timing_excludes_semaphore_wait(monkeypatch: pytest.Monk
         async def watch_queue(
             call: ToolCall, semaphore: asyncio.Semaphore,
             context: OperationContext, publisher: PublisherService,
+            max_tool_output_tokens: int,
         ) -> ToolResult:
             if call.call_id == "second":
                 assert semaphore.locked()
                 queued.set()
-            return await execute_with_semaphore(call, semaphore, context, publisher)
+            return await execute_with_semaphore(
+                call, semaphore, context, publisher, max_tool_output_tokens,
+            )
 
         async def calculate(arguments: CalculatorParameters) -> str:
             nonlocal clock
@@ -192,11 +201,11 @@ def test_synthesis_serializes_accumulated_wall_time_and_ordered_tool_metrics(
     monkeypatch.setattr(app.state.agent_config, "max_tool_calls", 4)
     monkeypatch.setattr(
         "app.agents.Agent.perf_counter",
-        Mock(side_effect=[0.0, 0.5, 3.0, 5.0, 5.5, 8.0, 9.5, 9.75, 14.0]),
+        Mock(side_effect=[0.0, 0.5, 3.0, 5.0, 5.25, 5.5, 8.0, 9.5, 9.75, 14.0]),
     )
     monkeypatch.setattr(
         "app.client.OpenAIClient.perf_counter",
-        Mock(side_effect=[1.0, 3.0, 6.0, 8.0, 10.0, 13.0])
+        Mock(side_effect=[1.0, 3.0, 5.25, 5.5, 6.0, 8.0, 10.0, 13.0])
     )
     monkeypatch.setattr(
         "app.tools.ToolExecutor.perf_counter",
@@ -232,8 +241,19 @@ def test_synthesis_serializes_accumulated_wall_time_and_ordered_tool_metrics(
             ("last", "calculator", {"expression": "3"}),
         ]
     ]
+    evaluation_output = ResponseOutputMessage.model_validate({
+        "id": "evaluation", "type": "message", "role": "assistant", "status": "completed",
+        "content": [{
+            "type": "output_text", "annotations": [],
+            "text": json.dumps({
+                "passed": False, "score": 7, "feedback": "Add more detail.",
+                "missing_requirements": [], "unsupported_claims": [],
+            }),
+        }],
+    })
     create_response.side_effect = [
         completed_response.model_copy(update={"output": calls[:3]}),
+        completed_response.model_copy(update={"output": [evaluation_output], "usage": None}),
         completed_response.model_copy(update={"output": calls[3:]}),
         completed_response,
     ]
@@ -249,9 +269,9 @@ def test_synthesis_serializes_accumulated_wall_time_and_ordered_tool_metrics(
     assert payload["usage"]["total_tokens"] == 96
     assert payload["total_execution_time"] == 14.0
     assert payload["execution_times"] == {
-        "llm_execution_time": 7.0,
+        "llm_execution_time": 7.25,
         "tools_execution_time": 3.5,
-        "overhead_execution_time": 3.5,
+        "overhead_execution_time": 3.25,
     }
     assert payload["tool_execution_count"] == {
         "successful_tools": 4,
@@ -275,13 +295,17 @@ def test_synthesis_serializes_accumulated_wall_time_and_ordered_tool_metrics(
     ]
     assert sum(item["execution_time"] or 0 for item in payload["tool_executions"]) == 4.625
 
-    synthesis_request = create_response.await_args_list[2].kwargs
+    evaluation_request = create_response.await_args_list[1].kwargs
+    assert evaluation_request["tools"] == []
+    assert evaluation_request["text"]["format"]["name"] == "evaluation_result"
+    synthesis_request = create_response.await_args_list[3].kwargs
     assert synthesis_request["tools"] == []
     outputs = [
         item for item in synthesis_request["input"] if item.get("type") == "function_call_output"
     ]
     assert [item["call_id"] for item in outputs] == [call.call_id for call in calls]
     assert all(
-        set(json.loads(item["output"])) == {"success", "output", "error"} for item in outputs
+        set(json.loads(item["output"])) == {"success", "output", "error", "truncated"}
+        for item in outputs
     )
     save_document.assert_awaited_once()

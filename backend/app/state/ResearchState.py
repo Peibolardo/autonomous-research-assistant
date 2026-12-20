@@ -1,6 +1,9 @@
 from openai.types.responses import ResponseInputParam
 from pydantic import BaseModel, Field
 
+from app.dto.evaluation.EvaluationResult import EvaluationResult
+from app.dto.evaluation.ResearchEvidence import ResearchEvidence
+
 """
 Keep the request and research context for one agent run.
 
@@ -9,7 +12,10 @@ Keep the request and research context for one agent run.
 - recent_iterations: Recent batches of model output and tool results kept in full.
 - unsummarized_items: Older items eligible for summarization.
 - execution_history: Complete history of recorded iterations.
-- generated_document_ids: Reserved for references to generated documents.
+- generated_document_ids: IDs of documents generated during the run.
+- latest_artifact_content: Markdown of the most recently generated report.
+- evidence: Source content and search snippets collected during the run.
+- evaluation_feedback: Feedback on a rejected report, used in later research iterations.
 """
 class ResearchState(BaseModel):
 
@@ -20,22 +26,20 @@ class ResearchState(BaseModel):
     artifact_context: str | None = None
 
     summary: str = ""
-    recent_iterations: list[ResponseInputParam] = Field(
-        default_factory=list
-    )
 
-    unsummarized_items: ResponseInputParam = Field(
-        default_factory=list
-    )
+    recent_iterations: list[ResponseInputParam] = Field(default_factory=list)
 
-    execution_history: ResponseInputParam = Field(
-        default_factory=list
-    )
+    unsummarized_items: ResponseInputParam = Field(default_factory=list )
 
-    generated_document_ids: list[str] = Field(
-        default_factory=list
-    )
+    execution_history: ResponseInputParam = Field(default_factory=list)
 
+    generated_document_ids: list[str] = Field(default_factory=list)
+
+    latest_artifact_content: str | None = None
+
+    evidence: list[ResearchEvidence] = Field(default_factory=list)
+
+    evaluation_feedback: EvaluationResult | None = None
 
     """
     Record a completed iteration and move batches outside the recent window to older context.
@@ -65,6 +69,7 @@ class ResearchState(BaseModel):
         replacement_summary: str = "",
     ) -> ResponseInputParam:
 
+        # Add the request message
         context: ResponseInputParam = [
             {
                 "role": "user",
@@ -72,6 +77,7 @@ class ResearchState(BaseModel):
             }
         ]
 
+        # Add the session summary in case it exists
         if self.session_summary:
 
             context.append({
@@ -110,6 +116,28 @@ class ResearchState(BaseModel):
         for iteration_items in self.recent_iterations:
 
             context.extend(iteration_items)
+
+        # Give the next research iteration the rejected report's evaluation feedback.
+        if self.evaluation_feedback is not None:
+
+            context.append({
+                "role": "developer",
+                "content": (
+                    "The latest generated artifact did not pass quality evaluation. "
+                    "Review the evaluation feedback and address the identified "
+                    "deficiencies. Perform additional research when necessary "
+                    "and generate a revised artifact."
+                ),
+            })
+
+            context.append({
+                "role": "assistant",
+                "content": (
+                    "Evaluation feedback for the latest artifact:\n"
+                    + self.evaluation_feedback.model_dump_json()
+                ),
+            })
+
 
         return context
 

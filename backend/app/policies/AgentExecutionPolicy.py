@@ -93,6 +93,7 @@ class AgentExecutionPolicy:
         max_output_tokens: int,
     ) -> int:
 
+        # Reserve the estimated input and its safety margin.
         reserved_input_tokens = (
             estimated_input_tokens
             + self.config.input_safety_margin

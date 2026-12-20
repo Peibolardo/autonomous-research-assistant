@@ -101,3 +101,20 @@ class TokenEstimator:
             + input_tokens
             + tool_tokens
         )
+
+    """
+    Keep the leading tokens of tool output within the supplied limit.
+    """
+    def tokenize_and_truncate_result(self, max_tool_output_tokens: int, result: str) -> str:
+
+        if max_tool_output_tokens < 0:
+            raise ValueError("Token limit cannot be negative.")
+
+        tokenized_result = self.encoding.encode(result)
+
+        if len(tokenized_result) <= max_tool_output_tokens:
+            return result
+
+        truncated_tokens = tokenized_result[:max_tool_output_tokens]
+
+        return self.encoding.decode(truncated_tokens)
