@@ -224,6 +224,9 @@ __marimo__/
 
 # Document storage
 
-/app/storage
+/backend/app/storage/
 
-/eventflow.md
+/backend/eventflow.md
+
+# Frontend dependencies
+/frontend/node_modules/
