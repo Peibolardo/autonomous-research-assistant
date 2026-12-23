@@ -101,7 +101,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
             try:
-                yield
+                # Initialize MPC Server
+                async with app.state.mcp_server.session_manager.run():
+                    logger.info("MCP server initialized")
+
+                    yield
+
+                logger.info("MCP server stopped")
+
             finally:
                 await session_memory_service.close_summarization()
 

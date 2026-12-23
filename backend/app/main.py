@@ -3,8 +3,6 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from mcp.server import Server
-
 from app.core.config import settings
 from app.core.lifespan import lifespan
 from app.core.logging import configure_logging
@@ -28,10 +26,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Start the mcp server 
 mcp_server = create_mcp_server()
 
 mcp_app = mcp_server.streamable_http_app( streamable_http_path="/",)
 
+# Save the mcp into out app.state
 app.state.mcp_server = mcp_server
 
 app.mount("/mcp", mcp_app)
