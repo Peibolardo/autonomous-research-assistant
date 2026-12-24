@@ -42,6 +42,7 @@ from app.services.AgentExecutionService import AgentExecutionService
 from app.services.AgentService import AgentService
 from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
+from app.tools.ToolRegistry import ToolRegistry
 
 REQUEST = AgentRequest(message="Research this")
 
@@ -60,7 +61,7 @@ def lifecycle() -> tuple[AgentService, Mock, Mock]:
     artifacts.get_recent_artifacts_by_session_id.return_value = []
     agent.agent_config = AgentConfig()
     return AgentService(
-        sessions, executions, ModelConfig(), agent,
+        sessions, executions, ModelConfig(), agent, ToolRegistry(),
         artifact_service=artifacts, session_memory_service=sessions,
     ), agent, executions
 
@@ -76,7 +77,7 @@ def test_done_waits_for_atomic_finalization_with_collected_records(
 
     async def run(
         *, message: str, execution_id: UUID, publisher: PublisherService,
-        session_summary: str | None, artifact_context: str | None,
+        session_summary: str | None, artifact_context: str | None, tool_registry: ToolRegistry,
     ) -> AgentResponse:
         executions.start_execution.assert_awaited_once()
         await publisher.publish(ToolCompletedEvent(
@@ -274,7 +275,7 @@ def test_concurrent_streams_share_no_events_or_publisher(
 
         async def run(
             *, message: str, execution_id: UUID, publisher: PublisherService,
-            session_summary: str | None, artifact_context: str | None,
+            session_summary: str | None, artifact_context: str | None, tool_registry: ToolRegistry,
         ) -> AgentResponse:
             publishers.append(publisher)
             if len(publishers) == 2:

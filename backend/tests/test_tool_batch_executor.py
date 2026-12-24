@@ -266,7 +266,7 @@ def test_batch_preparation_reserves_repeats_without_mutating_state(
         llm_client=app.state.llm_client,
         config=app.state.model_config,
         agent_config=app.state.agent_config,
-        tool_registry=app.state.tool_registry,
+        mcp_client=app.state.mcp_client,
         tool_executor=app.state.tool_executor,
     )
     state = ExecutionState(tool_calls_count=1, tool_call_history={'calculator:{"a":1,"b":2}': 1})

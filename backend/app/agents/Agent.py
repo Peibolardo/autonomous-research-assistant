@@ -42,6 +42,7 @@ from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.AgentMappers import AgentMappers
 from app.mappers.ToolMappers import ToolMappers
+from app.mcp.MCPClient import MCPClient
 from app.policies.AgentExecutionPolicy import AgentExecutionPolicy
 from app.state.AgentState import AgentState
 from app.state.ExecutionState import ExecutionState
@@ -77,13 +78,14 @@ class Agent:
     def __init__(
         self,
         llm_client: LLMClient,
+        mcp_client: MCPClient,
         config: ModelConfig,
         agent_config: AgentConfig,
-        tool_registry: ToolRegistry,
         tool_executor: ToolExecutor,
     ) -> None:
 
         self.llm_client = llm_client
+        self.mcp_client = mcp_client
         self.logger = logging.getLogger(__name__)
 
         # Initialize the model configuration for the agent.
@@ -97,8 +99,6 @@ class Agent:
         # Initialize the capabilities based on the configured model.
         self.capabilities = registry.get_model_capabilities(self.model_config.model)
 
-        # Keep the tool registry and use the shared executor for each admitted batch.
-        self.tool_registry = tool_registry
         self.tool_batch_executor = ToolBatchExecutor(tool_executor)
 
         # Keep the agent execution limits supplied at startup.
@@ -133,6 +133,7 @@ class Agent:
     """
     async def run(
         self, publisher: PublisherService, execution_id: UUID, message: str, session_summary: str | None = None, artifact_context: str | None = None,
+        *, tool_registry: ToolRegistry,
     ) -> AgentResponse:
 
         # Create fresh state and retain the original request for each model invocation.
@@ -150,7 +151,7 @@ class Agent:
 
         try:
             async with timeout:
-                response = await self._execute_loop(state, publisher)
+                response = await self._execute_loop(state, publisher, tool_registry)
 
         except TimeoutError as exc:
 
@@ -223,13 +224,13 @@ class Agent:
     a tool-call, token, or iteration limit ends tool-enabled execution.
     Raise if a model response fails or the remaining budget blocks synthesis.
     """
-    async def _execute_loop(self, state: AgentState, publisher: PublisherService) -> LLMResponse:
+    async def _execute_loop(self, state: AgentState, publisher: PublisherService, tool_registry: ToolRegistry) -> LLMResponse:
 
         # Reserve one model invocation for final synthesis.
         execution_limit = self.agent_config.max_iterations - 1
 
         # Get all tools registered
-        tools = self.tool_registry.get_definitions()
+        tools = tool_registry.get_definitions()
 
         # Initialize the tool repetition flag
         repetition_detected = False

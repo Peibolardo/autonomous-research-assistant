@@ -233,15 +233,15 @@ def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
         llm_client=client,
         config=app.state.model_config,
         agent_config=app.state.agent_config,
-        tool_registry=app.state.tool_registry,
+        mcp_client=app.state.mcp_client,
         tool_executor=app.state.tool_executor,
     )
 
     execute_loop = AsyncMock(wraps=agent._execute_loop)
     monkeypatch.setattr(agent, "_execute_loop", execute_loop)
     first_id, second_id = uuid4(), uuid4()
-    result = asyncio.run(agent.run(PublisherService(), first_id, "First run"))
-    next_result = asyncio.run(agent.run(PublisherService(), second_id, "Second run"))
+    result = asyncio.run(agent.run(PublisherService(), first_id, "First run", tool_registry=app.state.tool_registry))
+    next_result = asyncio.run(agent.run(PublisherService(), second_id, "Second run", tool_registry=app.state.tool_registry))
 
     first_state, second_state = (call.args[0] for call in execute_loop.await_args_list)
     assert first_state.execution.execution_id == first_id
@@ -410,7 +410,7 @@ def test_rejected_synthesis_does_not_invoke_provider_or_increment_iteration(
         llm_client=app.state.llm_client,
         config=app.state.model_config,
         agent_config=app.state.agent_config,
-        tool_registry=app.state.tool_registry,
+        mcp_client=app.state.mcp_client,
         tool_executor=app.state.tool_executor,
     )
     state = AgentState(
@@ -595,7 +595,7 @@ def test_compression_reserves_next_research_invocation(
         llm_client=app.state.llm_client,
         config=app.state.model_config.model_copy(update={"max_output_tokens": provider_limit}),
         agent_config=app.state.agent_config,
-        tool_registry=app.state.tool_registry,
+        mcp_client=app.state.mcp_client,
         tool_executor=app.state.tool_executor,
     )
     agent.capabilities = agent.capabilities.model_copy(update={"context_window": context_window})
@@ -617,7 +617,7 @@ def test_compression_reserves_next_research_invocation(
     next_context = agent._build_research_context(
         research, repetition_detected=True, last_execution_iteration=True, after_compression=True,
     )
-    tools = agent.tool_registry.get_definitions()
+    tools = app.state.tool_registry.get_definitions()
     assert tools
     estimate_request.side_effect = [80, 50]
     summarize = AsyncMock(return_value=LLMResponse(
@@ -673,7 +673,7 @@ def compression_agent(
         llm_client=client,
         config=app.state.model_config,
         agent_config=app.state.agent_config,
-        tool_registry=app.state.tool_registry,
+        mcp_client=app.state.mcp_client,
         tool_executor=app.state.tool_executor,
     )
     monkeypatch.setattr(agent.agent_config, "min_output_tokens", 20)

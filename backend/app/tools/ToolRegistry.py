@@ -53,3 +53,13 @@ class ToolRegistry:
     """
     def get_definitions(self) -> list[FunctionToolParam]:
         return [tool.get_definition() for tool in self.tools.values()]
+
+    """
+    Creates a copy of the ToolRegistry
+    """
+    def copy(self) -> "ToolRegistry":
+
+        registry = ToolRegistry()
+        registry.tools = self.tools.copy()
+
+        return registry
