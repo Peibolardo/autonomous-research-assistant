@@ -35,13 +35,9 @@ class DocumentGeneratorTool(BaseTool[DocumentGeneratorParameters]):
     STORAGE_DIR = Path(__file__).resolve().parents[3] / "storage"
 
     """
-    Choose the output directory. Default to the application's storage folder
-    when the caller provides no path.
+    Choose the output directory. Default to the application's storage folder when the caller provides no path.
     """
-    def __init__(
-        self,
-        storage_path: Path | None = None,
-    ) -> None:
+    def __init__(self, storage_path: Path | None = None) -> None:
         super().__init__()
         self.storage_path = storage_path if storage_path is not None else self.STORAGE_DIR
 
@@ -50,10 +46,7 @@ class DocumentGeneratorTool(BaseTool[DocumentGeneratorParameters]):
     Return the ID, title, filename, and size in bytes as JSON. Translate
     filesystem errors into ToolExecutionError for the executor to handle.
     """
-    async def execute(
-        self,
-        arguments: DocumentGeneratorParameters,
-    ) -> str:
+    async def execute(self, arguments: DocumentGeneratorParameters) -> str:
         document_id = str(uuid4())
         filename = f"{document_id}.md"
 
