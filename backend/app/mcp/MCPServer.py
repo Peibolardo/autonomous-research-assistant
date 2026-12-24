@@ -13,17 +13,13 @@ def create_mcp_server(handlers: MCPToolHandlers) -> Server[Any]:
     """
     List tools from the shared registry initialized by FastAPI lifespan.
     """
-    async def list_tools(
-        _context: ServerRequestContext[Any], _params: PaginatedRequestParams | None,
-    ) -> ListToolsResult:
+    async def list_tools(_context: ServerRequestContext[Any], _params: PaginatedRequestParams | None) -> ListToolsResult:
         return await handlers.list_tools()
 
     """
     Forward the MCP tool name and arguments to the shared executor.
     """
-    async def call_tool(
-        _context: ServerRequestContext[Any], params: CallToolRequestParams,
-    ) -> CallToolResult:
+    async def call_tool(_context: ServerRequestContext[Any], params: CallToolRequestParams) -> CallToolResult:
         return await handlers.call_tool(params)
 
     return Server(
