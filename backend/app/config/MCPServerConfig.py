@@ -1,5 +1,8 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+"""
+Read MCP server settings from the environment and local .env file.
+"""
 class MCPServerConfig(BaseSettings):
 
     model_config = SettingsConfigDict(

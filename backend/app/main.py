@@ -14,7 +14,6 @@ from app.router.AgentRouter import router as agent_router
 from app.router.ArtifactRouter import router as artifact_router
 from app.router.ExecutionRouter import router as execution_router
 from app.router.SessionRouter import router as session_router
-from app.mcp.MCPServer import create_mcp_server
 
 configure_logging()
 
@@ -25,16 +24,6 @@ app = FastAPI(
     version=settings.app_version,
     lifespan=lifespan,
 )
-
-# Start the mcp server 
-mcp_server = create_mcp_server()
-
-mcp_app = mcp_server.streamable_http_app( streamable_http_path="/",)
-
-# Save the mcp into out app.state
-app.state.mcp_server = mcp_server
-
-app.mount("/mcp", mcp_app)
 
 app.include_router(agent_router)
 app.include_router(session_router)

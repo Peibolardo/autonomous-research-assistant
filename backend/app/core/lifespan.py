@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from openai import AsyncOpenAI
+from starlette.routing import Mount
 from tavily import AsyncTavilyClient
 
 from app.client.OpenAIClient import OpenAIClient
@@ -16,6 +17,8 @@ from app.core.config import Settings
 from app.database.Database import Database
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
+from app.mcp.MCPServer import create_mcp_server
+from app.mcp.MCPToolHandlers import MCPToolHandlers
 from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
@@ -101,11 +104,22 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
             try:
-                # Initialize MPC Server
-                async with app.state.mcp_server.session_manager.run():
-                    logger.info("MCP server initialized")
+                # Initialize the MCP server with a fresh session manager at each startup.
+                mcp_server = create_mcp_server(MCPToolHandlers(tool_registry, app.state.tool_executor))
+                mcp_app = mcp_server.streamable_http_app(streamable_http_path="/")
+                mcp_route = Mount("/mcp", app=mcp_app)
+                # Save the MCP server in app.state.
+                app.state.mcp_server = mcp_server
 
-                    yield
+                # Start the MCP session manager.
+                async with mcp_server.session_manager.run():
+                    app.router.routes.append(mcp_route)
+                    try:
+                        logger.info("MCP server initialized")
+                        yield
+                        
+                    finally:
+                        app.router.routes.remove(mcp_route)
 
                 logger.info("MCP server stopped")
 

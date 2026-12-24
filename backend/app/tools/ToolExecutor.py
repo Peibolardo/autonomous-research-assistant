@@ -56,7 +56,6 @@ class ToolExecutor:
             truncated = output_tokens > max_tool_output_tokens
 
             if truncated:
-
                 self.logger.info(
                         "Truncating tool output | tool=%s | original_tokens=%d | limit=%d",
                         tool.name,
