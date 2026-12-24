@@ -3,25 +3,32 @@ from app.mcp.MCPExternalServer import MCPExternalServer
 MCPSERVERS: dict[str, MCPExternalServer] = {
     "github": MCPExternalServer(
         name="github",
-        description="",
+        description=(
+            "Access GitHub repositories, files, commits, "
+            "issues and pull requests."
+        ),
         url="https://api.githubcopilot.com/mcp/"
     )
 
 }
 
+"""
+List configured external MCP servers and resolve them by name.
+"""
 class MCPServerRegistry:
 
+    """
+    Return the configured server definitions for tool discovery.
+    """
     def get_mcp_registry_servers(self) -> list[MCPExternalServer]:
 
-        mcp_servers = []
-        
-        for server in MCPSERVERS.values():
-            mcp_servers.append(server)
-
-        return mcp_servers
+        return list(MCPSERVERS.values())
 
 
-    def get_server_capabilities(self, server_name:str) -> MCPExternalServer:
+    """
+    Return the definition for one server. Reject blank or unknown names.
+    """
+    def get_servers(self, server_name:str) -> MCPExternalServer:
 
         if not server_name or not server_name.strip():
             raise ValueError("The configured server name cannot be blank")
@@ -30,6 +37,3 @@ class MCPServerRegistry:
             raise ValueError(f"No capabilities registered for server '{server_name}'")
 
         return MCPSERVERS[server_name]
-    
-    
-
