@@ -4,27 +4,28 @@ from typing import ClassVar, Literal
 from openai.types.responses import FunctionToolParam
 
 from app.tools.base.ToolParameters import ToolParameters
+from app.tools.ToolExecutionOutput import ToolExecutionOutput
 
 """
 Define the shared contract for tools exposed to the model. Subclasses declare
 a name, a description, and a Pydantic parameter model, and implement async
-execution that returns text.
+execution that returns text with optional metadata.
 """
 class BaseTool[ParametersT: ToolParameters](ABC):
     tool_type: ClassVar[Literal["function"]] = "function"
-    name: ClassVar[str]
-    description: ClassVar[str]
+    name: str
+    description: str
     parameters: type[ParametersT]
     strict: ClassVar[bool] = True
     # Opt in only when execution can safely overlap other tool calls.
     supports_concurrency: bool = False
 
     """
-    Run the tool with the validated parameter model and return a text result.
+    Run the tool with the validated parameter model and return text with optional metadata.
     Raise ToolExecutionError for expected failures the executor should report.
     """
     @abstractmethod
-    async def execute(self, arguments: ParametersT) -> str:
+    async def execute(self, arguments: ParametersT) -> str | ToolExecutionOutput:
         pass
 
     """

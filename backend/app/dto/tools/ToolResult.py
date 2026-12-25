@@ -1,10 +1,11 @@
 from typing import Self
 
-from pydantic import BaseModel, StrictStr, model_validator
+from pydantic import BaseModel, Field, StrictStr, model_validator
 
 """
 Record a tool invocation's outcome with its original call ID and tool name.
-Successful calls carry text output and indicate whether it was shortened.
+Successful calls carry text output and a truncation flag. Optional metadata
+stays available to the agent during execution.
 Failed calls carry an error message.
 """
 class ToolResult(BaseModel):
@@ -14,6 +15,7 @@ class ToolResult(BaseModel):
     output: StrictStr | None = None
     error: StrictStr | None = None
     truncated: bool = False
+    metadata: BaseModel | None = Field(default=None, exclude=True)
 
     execution_time: float | None = None
 

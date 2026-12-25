@@ -3,8 +3,10 @@ from openai.types.responses import FunctionToolParam
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
 from app.mcp.MCPClient import MCPClient
 from app.tools.base.BaseTool import BaseTool
+from app.tools.implementations.discovery.MCPDiscoveryMetadata import MCPDiscoveryMetadata
 from app.tools.implementations.discovery.MCPDiscoveryParameters import MCPDiscoveryParameters
 from app.tools.implementations.discovery.MCPDiscoveryResult import MCPDiscoveredResult
+from app.tools.ToolExecutionOutput import ToolExecutionOutput
 
 """
 Define the tool metadata and inputs for discovering tools on an external MCP server.
@@ -18,15 +20,19 @@ class MCPDiscoveryTool(BaseTool[MCPDiscoveryParameters]):
     parameters = MCPDiscoveryParameters
 
 
+    """
+    Keep the MCP client used to look up tools on the requested server.
+    """
     def __init__(self, mcp_client: MCPClient) -> None:
 
         self.mcp_client = mcp_client
 
 
     """
-    Fetch the server's tools and return the discovery count as JSON.
+    Fetch the server's tools. Return the discovery summary as JSON and keep
+    the complete tool definitions in internal metadata.
     """
-    async def execute(self, arguments: MCPDiscoveryParameters) -> str:
+    async def execute(self, arguments: MCPDiscoveryParameters) -> ToolExecutionOutput:
 
         try:
             server_tools = await self.mcp_client.list_tools(arguments.server_name)
@@ -41,7 +47,13 @@ class MCPDiscoveryTool(BaseTool[MCPDiscoveryParameters]):
                 )
             )
 
-            return result.model_dump_json()
+            return ToolExecutionOutput(
+                output=result.model_dump_json(),
+                metadata=MCPDiscoveryMetadata(
+                    server_name=arguments.server_name,
+                    tools=server_tools,
+                ),
+            )
 
         except OSError as exc:
             raise ToolExecutionError("Unable to discover tools from the MCP server.") from exc

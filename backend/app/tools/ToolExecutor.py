@@ -12,6 +12,7 @@ from app.exceptions.custom_exceptions.ToolsExceptions import (
     ToolValidationError,
 )
 from app.infraestructure.TokenEstimator import TokenEstimator
+from app.tools.ToolExecutionOutput import ToolExecutionOutput
 from app.tools.ToolRegistry import ToolRegistry
 
 """
@@ -30,7 +31,8 @@ class ToolExecutor:
 
     """
     Look up the requested tool, parse and validate its JSON arguments with its
-    parameter model, and await execution. Return the text output on success.
+    parameter model, and await execution. Return the text output and keep any
+    internal metadata on success.
     Unknown tools, invalid arguments, and expected execution failures return
     a failed ToolResult with a public message. Unexpected exceptions propagate.
     Measure execution in seconds after validation and cap the successful output.
@@ -48,8 +50,15 @@ class ToolExecutor:
                 raise ToolValidationError(f"Invalid arguments for tool '{call.name}'") from exc
 
             start_time = perf_counter()
-            result = await tool.execute(arguments)
+            execution_output = await tool.execute(arguments)
             execution_time: float | None = perf_counter() - start_time
+
+            if isinstance(execution_output, ToolExecutionOutput):
+                result = execution_output.output
+                metadata = execution_output.metadata
+            else:
+                result = execution_output
+                metadata = None
 
             output_tokens = self.estimator.count_tokens(result)
 
@@ -71,6 +80,7 @@ class ToolExecutor:
                 name=call.name,
                 success=True,
                 output=result,
+                metadata=metadata,
                 truncated=truncated,
                 execution_time=execution_time,
             )
