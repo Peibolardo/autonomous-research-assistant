@@ -27,6 +27,7 @@ from app.infraestructure.TokenEstimator import TokenEstimator
 from app.state.AgentState import AgentState
 from app.state.ExecutionState import ExecutionState
 from app.state.ResearchState import ResearchState
+from app.tools.ToolExecutor import ToolExecutor
 
 
 def calculator_call(call_id: str, expression: str) -> ResponseFunctionToolCall:
@@ -52,7 +53,7 @@ def test_agent_feeds_back_multiple_tools_and_recovers_on_a_later_iteration(
     monkeypatch.setattr(calculator, "execute", calculate)
     executor = app.state.tool_executor
     execute_tool = AsyncMock(wraps=executor.execute_tool)
-    monkeypatch.setattr(executor, "execute_tool", execute_tool)
+    monkeypatch.setattr(ToolExecutor, "execute_tool", execute_tool)
 
     first = calculator_call("first", "1 + 2")
     failed = calculator_call("failed", "1 / 0")
@@ -128,7 +129,7 @@ def test_agent_reserves_the_last_model_turn_for_synthesis(
         return ToolResult(call_id=call.call_id, name=call.name, success=True, output="2.0")
 
     execute_tool = AsyncMock(side_effect=successful_tool)
-    monkeypatch.setattr(app.state.tool_executor, "execute_tool", execute_tool)
+    monkeypatch.setattr(ToolExecutor, "execute_tool", execute_tool)
     calls = [calculator_call(f"call_{number}", "1+1") for number in range(1, 3)]
     create_response.side_effect = [
         *(completed_response.model_copy(update={"output": [call]}) for call in calls),
@@ -227,14 +228,13 @@ def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
         return ToolResult(call_id=call.call_id, name=call.name, success=True, output="ok")
 
     monkeypatch.setattr(
-        app.state.tool_executor, "execute_tool", AsyncMock(side_effect=successful_tool)
+        ToolExecutor, "execute_tool", AsyncMock(side_effect=successful_tool)
     )
     agent = Agent(
         llm_client=client,
         config=app.state.model_config,
         agent_config=app.state.agent_config,
         mcp_client=app.state.mcp_client,
-        tool_executor=app.state.tool_executor,
     )
 
     execute_loop = AsyncMock(wraps=agent._execute_loop)
@@ -411,7 +411,6 @@ def test_rejected_synthesis_does_not_invoke_provider_or_increment_iteration(
         config=app.state.model_config,
         agent_config=app.state.agent_config,
         mcp_client=app.state.mcp_client,
-        tool_executor=app.state.tool_executor,
     )
     state = AgentState(
         execution=ExecutionState(iteration=1, usage=TokenUsage(total_tokens=175)),
@@ -440,7 +439,7 @@ def test_agent_synthesizes_after_limited_response_without_replaying_partial_outp
     app = agent_client.app
     assert isinstance(app, FastAPI)
     execute = AsyncMock()
-    monkeypatch.setattr(app.state.tool_executor, "execute_tool", execute)
+    monkeypatch.setattr(ToolExecutor, "execute_tool", execute)
     incomplete = completed_response.model_copy(update={
         "status": "incomplete",
         "incomplete_details": IncompleteDetails(reason="max_output_tokens"),
@@ -596,7 +595,6 @@ def test_compression_reserves_next_research_invocation(
         config=app.state.model_config.model_copy(update={"max_output_tokens": provider_limit}),
         agent_config=app.state.agent_config,
         mcp_client=app.state.mcp_client,
-        tool_executor=app.state.tool_executor,
     )
     agent.capabilities = agent.capabilities.model_copy(update={"context_window": context_window})
     monkeypatch.setattr(agent.agent_config, "max_total_tokens", remaining_budget + 60 + 40)
@@ -674,7 +672,6 @@ def compression_agent(
         config=app.state.model_config,
         agent_config=app.state.agent_config,
         mcp_client=app.state.mcp_client,
-        tool_executor=app.state.tool_executor,
     )
     monkeypatch.setattr(agent.agent_config, "min_output_tokens", 20)
     monkeypatch.setattr(agent.agent_config, "execution_summary_max_output_tokens", 30)

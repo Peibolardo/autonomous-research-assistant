@@ -14,6 +14,7 @@ from app.exceptions.custom_exceptions.LLMExceptions import LLMError
 from app.infraestructure.TokenEstimator import TokenEstimator
 
 provider_request = httpx2.Request("POST", "https://api.openai.com/v1/responses")
+from app.tools.ToolExecutor import ToolExecutor
 
 
 @pytest.mark.parametrize(
@@ -92,7 +93,7 @@ def test_agent_stream_reports_unsuccessful_model_status(
     app = agent_client.app
     assert isinstance(app, FastAPI)
     execute_tool = AsyncMock()
-    monkeypatch.setattr(app.state.tool_executor, "execute_tool", execute_tool)
+    monkeypatch.setattr(ToolExecutor, "execute_tool", execute_tool)
     tool_call = ResponseFunctionToolCall(
         id="fc_failed", type="function_call", call_id="failed", name="calculator", arguments="{}"
     )
@@ -140,7 +141,7 @@ def test_agent_handles_a_budget_that_blocks_tools(
         monkeypatch.setattr(app.state.agent_config, "input_safety_margin", 0)
         monkeypatch.setattr(TokenEstimator, "estimate_request_tokens", lambda *_: 1)
     execute_tool = AsyncMock()
-    monkeypatch.setattr(app.state.tool_executor, "execute_tool", execute_tool)
+    monkeypatch.setattr(ToolExecutor, "execute_tool", execute_tool)
     calls = [
         ResponseFunctionToolCall(
             type="function_call",

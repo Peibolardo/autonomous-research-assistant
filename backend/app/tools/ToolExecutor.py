@@ -12,7 +12,7 @@ from app.exceptions.custom_exceptions.ToolsExceptions import (
     ToolValidationError,
 )
 from app.infraestructure.TokenEstimator import TokenEstimator
-from app.tools.implementations.mcp_discovery.ToolExecutionOutput import ToolExecutionOutput
+from app.tools.ToolExecutionOutput import ToolExecutionOutput
 from app.tools.ToolRegistry import ToolRegistry
 
 """
@@ -51,9 +51,12 @@ class ToolExecutor:
                 raise ToolValidationError(f"Invalid arguments for tool '{call.name}'") from exc
 
             start_time = perf_counter()
+
+            # Call the tool execution
             execution_output = await tool.execute(arguments)
             execution_time: float | None = perf_counter() - start_time
 
+            # Check if there is only output or it returned metadata
             if isinstance(execution_output, ToolExecutionOutput):
                 result = execution_output.output
                 metadata = execution_output.metadata

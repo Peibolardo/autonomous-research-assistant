@@ -69,7 +69,6 @@ def get_agent(
     mcp_client: Annotated[MCPClient, Depends(get_mcp_client)],
     config: Annotated[ModelConfig, Depends(get_model_config)],
     agent_config: Annotated[AgentConfig, Depends(get_agent_config)],
-    tool_executor: Annotated[ToolExecutor, Depends(get_tool_executor)],
 
 ) -> Agent:
     return Agent(
@@ -77,7 +76,6 @@ def get_agent(
         mcp_client=mcp_client,
         config=config,
         agent_config=agent_config,
-        tool_executor=tool_executor,
     )
 
 

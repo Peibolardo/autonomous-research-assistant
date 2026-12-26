@@ -6,7 +6,7 @@ from app.tools.base.BaseTool import BaseTool
 from app.tools.implementations.mcp_discovery.MCPDiscoveryMetadata import MCPDiscoveryMetadata
 from app.tools.implementations.mcp_discovery.MCPDiscoveryParameters import MCPDiscoveryParameters
 from app.tools.implementations.mcp_discovery.MCPDiscoveryResult import MCPDiscoveredResult
-from app.tools.implementations.mcp_discovery.ToolExecutionOutput import ToolExecutionOutput
+from app.tools.ToolExecutionOutput import ToolExecutionOutput
 
 """
 Define the tool metadata and inputs for discovering tools on an external MCP server.

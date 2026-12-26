@@ -48,7 +48,8 @@ class AgentService:
     logger = logging.getLogger(__name__)
 
     """
-    Keep the persistence services, model configuration, agent, and session memory dependencies.
+    Keep the persistence services, model configuration, agent, session memory,
+    and shared tool registry.
     """
     def __init__(
             self,
@@ -90,7 +91,7 @@ class AgentService:
             session_id, request.message, self.config.model,
         )
 
-        # Initialize a Registry for the agent
+        # Copy the shared registry so discovered tools stay local to this run.
         initialized_tool_registry= self.tool_registry.copy()
 
         steps: list[ExecutionStepDTO] = []
