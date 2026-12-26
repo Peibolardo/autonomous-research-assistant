@@ -17,8 +17,10 @@ The Autonomous Research Assistant currently implements a stateful,single-agent r
 - Real-time execution observability through Server-Sent Events (SSE).
 - Evidence-based artifact evaluation using structured LLM outputs.
 - Feedback-driven self-correction and quality-based termination.
-- An interactive research workspace with execution timelines, metrics,
-  evaluation results, and artifact visualization.
+- An interactive research workspace with execution timelines, metrics, evaluation results, and artifact visualization.
+- MCP server exposing selected internal tools through a standardized protocol.
+- MCP client supporting authenticated external tool discovery and remote execution.
+- Dynamic tool discovery and execution-scoped tool registries, enabling the agent to extend its capabilities at runtime.
   
 ## 🎯 Project objectives
 
@@ -103,6 +105,15 @@ The first tool set is intentionally small and varied:
 - **Web Fetch** — retrieve content from selected pages.
 - **Calculator** — perform explicit mathematical calculations.
 - **Document Generation** — turn research findings into a structured report.
+- **MCP Discovery** — discover tools from configured external MCP servers and dynamically register them for the current agent execution.
+
+### External MCP tools
+
+The agent can discover and execute tools provided by configured external MCP servers at runtime.
+Discovered tools are registered within the current execution and use the same validation, execution, error-handling, and token-management infrastructure as native tools.
+
+External interoperability has been validated against GitHub's official
+MCP server and ARA's own MCP server.
 
 Web Search and Web Fetch share a Tavily client. Calculator evaluates bounded arithmetic locally. Document Generation saves UTF-8 Markdown under `backend/app/storage/` and returns file metadata. That directory is ignored by Git.
 
@@ -132,11 +143,16 @@ Model selection, supported capabilities, and model parameters will be configured
 
 ### Tool interoperability through MCP
 
-The Model Context Protocol (MCP) will be introduced in Phase 1.4 as an additional interface to the existing tool architecture.
+The application implements both an MCP server and an MCP client usingthe official MCP Python SDK and Streamable HTTP transport.
 
-The MCP server will expose internal tools by reusing the existing tool registry, parameter validation and execution mechanisms. The MCP client will allow the agent to discover and consume tools provided by external MCP servers.
+The MCP server exposes selected internal tools by reusing the existingtool registry, parameter validation, and execution infrastructure.
 
-This approach preserves the modular monolith architecture while enabling interoperability with other AI applications and services.
+The MCP client supports dynamic tool discovery, authenticated remote connections, and external tool execution. Discovered tools are adapted to the application's internal tool contract and registered within an execution-scoped registry.
+
+Native and remote tools share the same execution infrastructure, including error handling, execution metrics, output normalization,and token management.
+
+This approach preserves the modular monolith architecture while
+enabling interoperability with external AI applications and services.
 
 ## 🛠️ Technology Stack
 
@@ -151,7 +167,7 @@ This approach preserves the modular monolith architecture while enabling interop
 | **Swagger / OpenAPI** | — | Interactive API documentation |
 | **OpenAI Responses API** | — | Model interaction and function calling |
 | **Tavily** | — | Web search and page extraction |
-| **MCP Python SDK** | Planned | MCP server and client development, standardized tool discovery and execution, introduced in Phase 1.4 |
+| **MCP Python SDK** | 2.4.x | MCP server and client development, standardized tool discovery and execution, introduced in Phase 1.4 |
 | **LangGraph** | Planned | Advanced workflow orchestration, introduced at Level 2 |
 | **PostgreSQL** | 16 |	Research session, execution step and artifact metadata persistence |
 | **SQLAlchemy** | 2.x | Asynchronous ORM and database access |
@@ -207,6 +223,7 @@ POSTGRES_DB=ara
 POSTGRES_USER=ara
 POSTGRES_PASSWORD=your-local-password
 DATABASE_URL=postgresql+asyncpg://ara:your-local-password@127.0.0.1:5434/ara
+MCP_TOKENS__GITHUB=your-github-authentication-token
 ```
 
 Pydantic Settings also accepts optional environment overrides such as `APP_NAME`, `APP_VERSION`, `LOG_LEVEL`, `OPENAI_MODEL`, `SYSTEM_PROMPT`, `MAX_OUTPUT_TOKENS`, and `REASONING_EFFORT`.
@@ -343,6 +360,7 @@ validation, limitations, and lessons learned.
 - [Phase 1.2 — Agent Loop](docs/phase-1.2.md)
 - [Phase 1.3 — Agent State & Memory](docs/phase_1.3.md)
 - [Phase 1.3.5 — Research Interface & Agent Evaluation](docs/phase_1.3.5.md)
+- [Phase 1.4 — Model Context Protocol (MCP)](docs/phase_1.4.md)
 
 ### Additional documentation
 
@@ -351,13 +369,16 @@ validation, limitations, and lessons learned.
 
 ## 🔄 Current Status
 
-**v1.4 — Model Context Protocol (MCP)** *(in progress)*
+**Level 1 — Single Agent: Completed**
+
+**v2.1 — LangGraph Fundamentals** *(in progress)*
  
 - ✅ v1.1 complete — Connect the model to Python tools | Tool definitions and function calling, parameter schemas, execution and result handling, error cases, and controlled tool access.
 - ✅ v1.2 complete — Build the agent execution cycle | Model/tool iteration, action and observation handling, completion decisions, iteration limits, and stopping safely.
 - ✅ v1.3 complete — Give a run useful context over time | Execution state, conversation context, persistence, and the distinction between short-lived context and longer-term memory.
 - ✅ v1.3.5 complete — Frontend development, real-time SSE integration, execution visualization, artifact rendering, LLM-as-a-judge, structured evaluation, feedback-driven self-correction, quality-based termination and tool output protection.
-- 🔄 v1.4 in progress — Expose and consume tools through a standardized protocol | MCP architecture, JSON-RPC, server and client development, tool discovery, remote tool execution, transport mechanisms, and integration of external tools into the agent.
+- ✅ v1.4 complete — Expose and consume tools through a standardized protocol | MCP architecture, JSON-RPC, server and client development, tool discovery, remote tool execution, transport mechanisms, and integration of external tools into the agent.
+- 🔄 v2.1 in progress — Represent execution as a graph | Nodes and edges, shared state, StateGraph, and conditional routing. |
 
 
 ---
