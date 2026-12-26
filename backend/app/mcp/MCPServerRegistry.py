@@ -1,4 +1,5 @@
 from app.mcp.MCPExternalServer import MCPExternalServer
+from app.mcp.MCPServerConfig import MCPServerConfig
 
 MCPSERVERS: dict[str, MCPExternalServer] = {
     "github": MCPExternalServer(
@@ -7,8 +8,14 @@ MCPSERVERS: dict[str, MCPExternalServer] = {
             "Access GitHub repositories, files, commits, "
             "issues and pull requests."
         ),
-        url="https://api.githubcopilot.com/mcp/"
-    )
+        url="https://api.githubcopilot.com/mcp/",
+        requires_auth=True
+    ),
+    "ara": MCPExternalServer(
+        name="ara",
+        description="Provides calculator tools through the ARA MCP server.",
+        url="http://127.0.0.1:8000/mcp/",
+    ),
 
 }
 
@@ -17,12 +24,27 @@ List configured external MCP servers and resolve them by name.
 """
 class MCPServerRegistry:
 
+    def __init__(self, mcp_server_config: MCPServerConfig) -> None:
+
+        self.servers: dict[str, MCPExternalServer] = {}
+
+        for server_name, server in MCPSERVERS.items():
+
+            token = mcp_server_config.tokens.get(server_name)
+
+            if server.requires_auth and token is None:
+                continue
+
+            self.servers[server_name] = server.model_copy(
+                update={"token": token}
+            )
+
     """
     Return the configured server definitions for tool discovery.
     """
     def get_mcp_registry_servers(self) -> list[MCPExternalServer]:
 
-        return list(MCPSERVERS.values())
+        return list(self.servers.values())
 
 
     """
@@ -30,10 +52,12 @@ class MCPServerRegistry:
     """
     def get_servers(self, server_name:str) -> MCPExternalServer:
 
+        server_name = server_name.strip().lower()
+
         if not server_name or not server_name.strip():
             raise ValueError("The configured server name cannot be blank")
 
-        if server_name not in MCPSERVERS:
+        if server_name not in self.servers:
             raise ValueError(f"No capabilities registered for server '{server_name}'")
 
-        return MCPSERVERS[server_name]
+        return self.servers[server_name]

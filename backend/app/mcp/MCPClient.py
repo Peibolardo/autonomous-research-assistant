@@ -1,8 +1,15 @@
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx2
 from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, Tool
 
+from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
+from app.mcp.MCPExternalServer import MCPExternalServer
 from app.mcp.MCPServerRegistry import MCPServerRegistry
 
 """
@@ -27,20 +34,23 @@ class MCPClient:
 
         # Initialize to receive the tools
         tools: list[Tool] = []
+        try: 
+            async with self._connect(server) as client:
+                cursor: str | None = None
 
-        async with Client(server.url) as client:
-            cursor: str | None = None
+                while True:
 
-            while True:
+                    result = await client.list_tools(cursor=cursor)
+                    tools.extend(result.tools)
+                    cursor = result.next_cursor
 
-                result = await client.list_tools(cursor=cursor)
-                tools.extend(result.tools)
-                cursor = result.next_cursor
+                    if cursor is None:
+                        break
 
-                if cursor is None:
-                    break
-
-        return tools
+            return tools
+        
+        except (MCPError, httpx2.HTTPError, OSError) as exc:
+            raise ToolExecutionError("An error occurred while communicating with the MCP server.") from exc
 
     """
     Resolve the server by name and call the requested tool with its arguments.
@@ -49,8 +59,12 @@ class MCPClient:
 
         server = self.mcp_registry.get_servers(server_name)
 
-        async with Client(server.url) as client:
-            return await client.call_tool(tool_name, arguments)
+        try: 
+            async with self._connect(server) as client:
+                return await client.call_tool(tool_name, arguments)
+            
+        except (MCPError, httpx2.HTTPError, OSError) as exc:
+                    raise ToolExecutionError("An error occurred while communicating with the MCP server.") from exc
 
 
     """
@@ -58,3 +72,20 @@ class MCPClient:
     """
     def _create_client(self, server_name: str) -> Client:
         return Client(self.mcp_registry.get_servers(server_name).url)
+
+
+    @asynccontextmanager
+    async def _connect(self, server: MCPExternalServer) -> AsyncGenerator[Client]:
+
+        headers: dict[str, str] = {}
+
+        if server.token is not None:
+            token = server.token.get_secret_value()
+            headers["Authorization"] = f"Bearer {token}"
+
+        async with httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30.0, read=300.0)) as http_client:
+
+            transport = streamable_http_client(server.url, http_client=http_client)
+
+            async with Client(transport) as client:
+                yield client

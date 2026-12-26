@@ -19,6 +19,7 @@ from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mcp.MCPClient import MCPClient
 from app.mcp.MCPServer import create_mcp_server
+from app.mcp.MCPServerConfig import MCPServerConfig
 from app.mcp.MCPServerRegistry import MCPServerRegistry
 from app.mcp.MCPToolHandlers import MCPToolHandlers
 from app.services.ArtifactService import ArtifactService
@@ -60,6 +61,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     tavily_settings = TavilySettings()  # type: ignore[call-arg]
     model_config = ModelConfig()
     agent_config = AgentConfig()
+    mcp_server_config = MCPServerConfig()
     settings = Settings()
 
     capabilities_registry = ModelCapabilitiesRegistry()
@@ -82,10 +84,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         ):
 
             # Initialize the MCP registry and client
-            mcp_registry = MCPServerRegistry()
-            mcp_client = MCPClient(mcp_registry)
-
+            mcp_server_registry = MCPServerRegistry(mcp_server_config)
+            mcp_client = MCPClient(mcp_server_registry)
             tool_registry = ToolRegistry()
+
             await register_tools(tool_registry, tavily_client, mcp_client)
 
             llm_client = OpenAIClient(client)
@@ -104,7 +106,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             app.state.tool_registry = tool_registry
             app.state.tool_executor = ToolExecutor(tool_registry, TokenEstimator(model_config.model))
             app.state.database = database
-            app.state.mcp_registry = mcp_registry
+            app.state.mcp_registry = mcp_server_registry
             app.state.mcp_client = mcp_client
 
             logger.info("OpenAI client initialized with model %s", model_config.model)
