@@ -7,6 +7,7 @@ from app.client.LLMClient import LLMClient
 from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.database.Database import Database
+from app.infraestructure.SessionOperationManager import SessionOperationManager
 from app.mcp.client.MCPClient import MCPClient
 from app.services.AgentExecutionService import AgentExecutionService
 from app.services.AgentService import AgentService
@@ -71,6 +72,7 @@ def get_agent(
     agent_config: Annotated[AgentConfig, Depends(get_agent_config)],
 
 ) -> Agent:
+    
     return Agent(
         llm_client=llm_client,
         mcp_client=mcp_client,
@@ -84,22 +86,31 @@ def get_agent(
 Retrieve the database initialized by the application lifespan.
 """
 def get_database(request: Request) -> Database:
+
     return cast(Database, request.app.state.database)
+
+
+def get_session_operation_manager(request: Request) -> SessionOperationManager:
+
+    return cast(SessionOperationManager, request.app.state.session_operation_manager,)
 
 
 """
 Provide session operations backed by the shared async session factory.
 """
-def get_session_service(database: Annotated[Database, Depends(get_database)]) -> SessionService:
-    return SessionService(database.session_factory)
+def get_session_service(
+        database: Annotated[Database, Depends(get_database)],
+        operation_manager: Annotated[SessionOperationManager,Depends(get_session_operation_manager),]
+        ) -> SessionService:
+    
+    return SessionService(database.session_factory,  operation_manager = operation_manager)
 
 
 """
 Provide execution persistence backed by the shared async session factory.
 """
-def get_agent_execution_service(
-    database: Annotated[Database, Depends(get_database)],
-) -> AgentExecutionService:
+def get_agent_execution_service(database: Annotated[Database, Depends(get_database)]) -> AgentExecutionService:
+
     return AgentExecutionService(database.session_factory)
 
 
@@ -108,6 +119,7 @@ def get_agent_execution_service(
 Retrieve the lifespan service that coordinates background memory updates across requests.
 """
 def get_session_memory_service(request: Request) -> SessionService:
+
     return cast(SessionService, request.app.state.session_memory_service)
 
 
@@ -115,8 +127,8 @@ def get_session_memory_service(request: Request) -> SessionService:
 Provide artifact operations using the shared session factory and local document storage.
 """
 def get_artifact_service(database: Annotated[Database, Depends(get_database)]) -> ArtifactService:
-    return ArtifactService(database.session_factory, DocumentGeneratorTool.STORAGE_DIR)
 
+    return ArtifactService(database.session_factory, DocumentGeneratorTool.STORAGE_DIR)
 
 """
 Provide request-scoped agent orchestration with access to the shared session memory worker.
@@ -124,15 +136,18 @@ Provide request-scoped agent orchestration with access to the shared session mem
 def get_agent_service(
     session_service: Annotated[SessionService, Depends(get_session_service)],
     execution_service: Annotated[AgentExecutionService, Depends(get_agent_execution_service)],
+    operation_manager: Annotated[SessionOperationManager, Depends(get_session_operation_manager)],
     config: Annotated[ModelConfig, Depends(get_model_config)],
     agent: Annotated[Agent, Depends(get_agent)],
     artifact_service: Annotated[ArtifactService, Depends(get_artifact_service)],
     session_memory_service: Annotated[SessionService, Depends(get_session_memory_service)],
     tool_registry: Annotated[ToolRegistry, Depends(get_tool_registry)],
 ) -> AgentService:
+    
     return AgentService(
         session_service=session_service,
         execution_service=execution_service,
+        operation_manager=operation_manager,
         config=config,
         agent=agent,
         artifact_service=artifact_service,

@@ -26,6 +26,7 @@ from app.exceptions.custom_exceptions.PersistenceExceptions import (
     ExecutionStateError,
     SessionNotFoundError,
 )
+from app.infraestructure.SessionOperationManager import SessionOperationManager
 from app.infraestructure.SummaryService import SummaryService
 from app.mappers.PersistenceMappers import PersistenceMappers
 from app.models.AgentExecution import AgentExecution
@@ -111,7 +112,8 @@ def test_postgresql_lifecycle_and_atomic_rollback_in_isolated_schema(
                 await conn.run_sync(Base.metadata.create_all)
 
             factory = async_sessionmaker(engine, expire_on_commit=False)
-            sessions = SessionService(factory)
+            operation_manager = SessionOperationManager()
+            sessions = SessionService(factory, operation_manager)
             service = AgentExecutionService(factory)
             session = await sessions.create_session(SessionCreate(title="Regression"))
             assert await sessions.resolve_session(session.id, title="Unused") == session
@@ -165,6 +167,7 @@ def test_postgresql_lifecycle_and_atomic_rollback_in_isolated_schema(
             (tmp_path / stored.filename).write_text("Saved artifact finding", encoding="utf-8")
             memory = SessionService(
                 factory,
+                operation_manager,
                 summary_service=SummaryService(llm, ModelConfig(), AgentConfig()),
                 artifact_service=artifact_service,
             )

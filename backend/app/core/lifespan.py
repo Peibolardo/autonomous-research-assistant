@@ -15,6 +15,7 @@ from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegis
 from app.config.TavilySettings import TavilySettings
 from app.core.config import Settings
 from app.database.Database import Database
+from app.infraestructure.SessionOperationManager import SessionOperationManager
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mcp.client.MCPClient import MCPClient
@@ -67,6 +68,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     capabilities_registry = ModelCapabilitiesRegistry()
     capabilities_registry.validate_model_config(model_config)
+
+    operation_manager = SessionOperationManager()
+
     if not settings.database_url:
         raise RuntimeError("DATABASE_URL must be configured before starting the application.")
 
@@ -94,6 +98,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             llm_client = OpenAIClient(client)
             session_memory_service = SessionService(
                 database.session_factory,
+                operation_manager=operation_manager,
                 summary_service=SummaryService(llm_client, model_config, agent_config),
                 artifact_service=ArtifactService(
                     database.session_factory, DocumentGeneratorTool.STORAGE_DIR,
@@ -109,6 +114,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             app.state.database = database
             app.state.mcp_registry = mcp_server_registry
             app.state.mcp_client = mcp_client
+            app.state.session_operation_manager = operation_manager
 
             logger.info("OpenAI client initialized with model %s", model_config.model)
             logger.info("Connection established with %s", model_config.model)

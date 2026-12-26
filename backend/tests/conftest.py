@@ -86,6 +86,7 @@ def agent_client(
     database.session_factory = MagicMock()
     # Exercise the real SSE orchestration while keeping persistence outside these agent tests.
     session_service = SimpleNamespace(
+        get_session=AsyncMock(side_effect=lambda session_id: SimpleNamespace(id=session_id, summary=None)),
         resolve_session=AsyncMock(
             side_effect=lambda *_args, **_kwargs: SimpleNamespace(id=uuid4(), summary=None),
         ),

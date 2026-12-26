@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from uuid import UUID
-from weakref import WeakValueDictionary
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -13,6 +12,7 @@ from app.exceptions.custom_exceptions.PersistenceExceptions import (
     ArtifactFileNotFoundError,
     SessionNotFoundError,
 )
+from app.infraestructure.SessionOperationManager import SessionOperationManager
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.PersistenceMappers import PersistenceMappers
@@ -33,15 +33,16 @@ class SessionService:
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
+        operation_manager: SessionOperationManager,
         *,
         summary_service: SummaryService | None = None,
         artifact_service: ArtifactService | None = None,
     ) -> None:
         self.session_factory = session_factory
+        self.operation_manager = operation_manager
         self.summary_service = summary_service
         self.artifact_service = artifact_service
         self._summary_tasks: set[asyncio.Task[None]] = set()
-        self._summary_locks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
         self._token_estimator: TokenEstimator | None = None
 
     """
@@ -126,8 +127,7 @@ class SessionService:
         if self.summary_service is None or self.artifact_service is None:
             return
 
-        lock = self._summary_locks.setdefault(session_id, asyncio.Lock())
-        async with lock:
+        async with self.operation_manager.operation(session_id):
             try:
                 session = await self.get_session(session_id)
                 new_artifacts: list[dict[str, str]] = []

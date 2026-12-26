@@ -137,10 +137,10 @@ def test_agent_endpoint_reads_session_memory_and_bounded_artifact_context(
     now = datetime.now(UTC)
     session_id = uuid4()
     sessions = app.dependency_overrides[get_session_service]()
-    sessions.resolve_session.return_value = SessionDTO(
+    sessions.get_session.return_value = SessionDTO(
         id=session_id, title="Research", summary="Prior finding", created_at=now, updated_at=now,
     )
-    sessions.resolve_session.side_effect = None
+    sessions.get_session.side_effect = None
     artifacts = app.dependency_overrides[get_artifact_service]()
     recent = [
         ArtifactDTO(filename=name, file_path=name, artifact_type="markdown")
@@ -167,5 +167,5 @@ def test_agent_endpoint_reads_session_memory_and_bounded_artifact_context(
     assert provider_input[1]["role"] == provider_input[2]["role"] == "developer"
     assert provider_input[1]["content"].endswith("Prior finding")
     assert provider_input[2]["content"].endswith("Document: small.md\nSmall document finding")
-    sessions.resolve_session.assert_awaited_once_with(session_id, title="Follow up")
+    sessions.get_session.assert_awaited_once_with(session_id)
     artifacts.get_recent_artifacts_by_session_id.assert_awaited_once_with(session_id, 3)
