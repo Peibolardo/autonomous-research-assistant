@@ -3,10 +3,10 @@ from openai.types.responses import FunctionToolParam
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
 from app.mcp.MCPClient import MCPClient
 from app.tools.base.BaseTool import BaseTool
-from app.tools.implementations.discovery.MCPDiscoveryMetadata import MCPDiscoveryMetadata
-from app.tools.implementations.discovery.MCPDiscoveryParameters import MCPDiscoveryParameters
-from app.tools.implementations.discovery.MCPDiscoveryResult import MCPDiscoveredResult
-from app.tools.ToolExecutionOutput import ToolExecutionOutput
+from app.tools.implementations.mcp_discovery.MCPDiscoveryMetadata import MCPDiscoveryMetadata
+from app.tools.implementations.mcp_discovery.MCPDiscoveryParameters import MCPDiscoveryParameters
+from app.tools.implementations.mcp_discovery.MCPDiscoveryResult import MCPDiscoveredResult
+from app.tools.implementations.mcp_discovery.ToolExecutionOutput import ToolExecutionOutput
 
 """
 Define the tool metadata and inputs for discovering tools on an external MCP server.
@@ -63,6 +63,7 @@ class MCPDiscoveryTool(BaseTool[MCPDiscoveryParameters]):
     Override the method to give the description with the servers available
     """
     def get_definition(self) -> FunctionToolParam:
+        
         definition = super().get_definition()
         definition["description"] = self._fill_description()
         return definition

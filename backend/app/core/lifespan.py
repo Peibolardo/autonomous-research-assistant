@@ -24,10 +24,10 @@ from app.mcp.MCPToolHandlers import MCPToolHandlers
 from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
-from app.tools.implementations.discovery.MCPDiscoveryTool import MCPDiscoveryTool
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
     DocumentGeneratorTool,
 )
+from app.tools.implementations.mcp_discovery.MCPDiscoveryTool import MCPDiscoveryTool
 from app.tools.implementations.web_fetch.WebFetchTool import WebFetchTool
 from app.tools.implementations.web_search.WebSearchTool import WebSearchTool
 from app.tools.ToolExecutor import ToolExecutor

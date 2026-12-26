@@ -1,10 +1,10 @@
 from abc import ABC, abstractmethod
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from openai.types.responses import FunctionToolParam
 
 from app.tools.base.ToolParameters import ToolParameters
-from app.tools.ToolExecutionOutput import ToolExecutionOutput
+from app.tools.implementations.mcp_discovery.ToolExecutionOutput import ToolExecutionOutput
 
 """
 Define the shared contract for tools exposed to the model. Subclasses declare
@@ -38,6 +38,15 @@ class BaseTool[ParametersT: ToolParameters](ABC):
             "type": self.tool_type,
             "name": self.name,
             "description": self.description,
-            "parameters": self.parameters.get_schema(),
+            "parameters": self.get_input_schema(),
             "strict": self.strict,
         }
+
+        
+    def get_input_schema(self) -> dict[str, Any]:
+
+        return self.parameters.get_schema()
+
+    def validate_arguments(self, arguments: str) -> ParametersT:
+
+        return self.parameters.model_validate_json(arguments)
