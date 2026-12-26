@@ -1,3 +1,4 @@
+from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
 from app.mcp.MCPExternalServer import MCPExternalServer
 from app.mcp.MCPServerConfig import MCPServerConfig
 
@@ -60,9 +61,9 @@ class MCPServerRegistry:
         server_name = server_name.strip().lower()
 
         if not server_name or not server_name.strip():
-            raise ValueError("The configured server name cannot be blank")
+            raise ToolExecutionError("The configured server name cannot be blank")
 
         if server_name not in self.servers:
-            raise ValueError(f"No capabilities registered for server '{server_name}'")
+            raise ToolExecutionError(f"No capabilities registered for server '{server_name}'")
 
         return self.servers[server_name]

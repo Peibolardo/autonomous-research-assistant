@@ -35,22 +35,23 @@ class MCPDiscoveryTool(BaseTool[MCPDiscoveryParameters]):
     async def execute(self, arguments: MCPDiscoveryParameters) -> ToolExecutionOutput:
 
         try:
-            server_tools = await self.mcp_client.list_tools(arguments.server_name)
+            server_name = arguments.server_name.strip().lower()
+            server_tools = await self.mcp_client.list_tools(server_name)
 
             result = MCPDiscoveredResult(
                 success=True,
-                server_name=arguments.server_name,
+                server_name=server_name,
                 tools_discovered=len(server_tools),
                 message=(
                     f"Successfully discovered {len(server_tools)} tools "
-                    f"from the '{arguments.server_name}' MCP server."
+                    f"from the '{server_name}' MCP server."
                 )
             )
 
             return ToolExecutionOutput(
                 output=result.model_dump_json(),
                 metadata=MCPDiscoveryMetadata(
-                    server_name=arguments.server_name,
+                    server_name=server_name,
                     tools=server_tools,
                 ),
             )

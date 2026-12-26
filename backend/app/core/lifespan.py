@@ -116,7 +116,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
             try:
                 # Initialize the MCP server with a fresh session manager at each startup.
-                mcp_server = create_mcp_server(MCPToolHandlers(tool_registry, app.state.tool_executor))
+                native_registry = tool_registry.copy()
+                native_registry.tools.pop(MCPDiscoveryTool.name)
+                mcp_server = create_mcp_server(MCPToolHandlers(native_registry, app.state.tool_executor))
                 mcp_app = mcp_server.streamable_http_app(streamable_http_path="/")
                 mcp_route = Mount("/mcp", app=mcp_app)
                 

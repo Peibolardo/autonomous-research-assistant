@@ -12,9 +12,9 @@ from stream_support import done_payload, error_payload, stream_events
 
 from app.exceptions.custom_exceptions.LLMExceptions import LLMError
 from app.infraestructure.TokenEstimator import TokenEstimator
+from app.tools.ToolExecutor import ToolExecutor
 
 provider_request = httpx2.Request("POST", "https://api.openai.com/v1/responses")
-from app.tools.ToolExecutor import ToolExecutor
 
 
 @pytest.mark.parametrize(

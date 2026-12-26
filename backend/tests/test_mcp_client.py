@@ -1,0 +1,196 @@
+import asyncio
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, Mock, call
+
+import pytest
+from httpx2 import (
+    ASGITransport,
+    AsyncClient,
+    ConnectError,
+    MockTransport,
+    ReadTimeout,
+    Request,
+    Timeout,
+)
+from httpx2 import Response as HTTPResponse
+from mcp import MCPError
+from mcp.server import Server, ServerRequestContext
+from mcp.types import (
+    INVALID_PARAMS,
+    CallToolRequestParams,
+    CallToolResult,
+    ListToolsResult,
+    PaginatedRequestParams,
+    TextContent,
+    Tool,
+)
+from pydantic import SecretStr
+from starlette.types import Receive, Scope, Send
+
+from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
+from app.mcp.MCPClient import MCPClient
+from app.mcp.MCPServerConfig import MCPServerConfig
+from app.mcp.MCPServerRegistry import MCPServerRegistry
+
+
+@pytest.fixture
+def mcp_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MCPServerRegistry:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MCP_TOKENS", raising=False)
+    monkeypatch.delenv("MCP_TOKENS__GITHUB", raising=False)
+    return MCPServerRegistry(MCPServerConfig())
+
+
+@pytest.mark.parametrize("from_dotenv", [False, True])
+def test_registry_loads_environment_token_and_filters_available_servers(
+    mcp_registry: MCPServerRegistry, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, from_dotenv: bool,
+) -> None:
+    assert {server.name for server in mcp_registry.get_mcp_registry_servers()} == {"ara"}
+    assert mcp_registry.get_servers(" ARA ").token is None
+
+    token = "phase14-fake-environment-token"
+    if from_dotenv:
+        (tmp_path / ".env").write_text(f"MCP_TOKENS__GITHUB={token}\n", encoding="utf-8")
+    else:
+        monkeypatch.setenv("MCP_TOKENS__GITHUB", token)
+    registry = MCPServerRegistry(MCPServerConfig())
+    assert {server.name for server in registry.get_mcp_registry_servers()} == {"ara", "github"}
+    github = registry.get_servers(" GitHub ")
+    assert github.requires_auth
+    assert github.token == SecretStr(token)
+    assert token not in repr(github)
+    assert token not in github.model_dump_json()
+    assert {server.name for server in mcp_registry.get_mcp_registry_servers()} == {"ara"}
+
+
+@pytest.mark.parametrize("server_name", ["ara", "github"])
+def test_mcp_client_paginates_and_calls_a_local_server_with_owned_connections(
+    mcp_registry: MCPServerRegistry, monkeypatch: pytest.MonkeyPatch, server_name: str,
+) -> None:
+    cursors: list[str | None] = []
+    calls: list[CallToolRequestParams] = []
+    clients: list[AsyncClient] = []
+
+    async def list_tools(
+        _context: ServerRequestContext[object], params: PaginatedRequestParams | None,
+    ) -> ListToolsResult:
+        cursor = params.cursor if params else None
+        cursors.append(cursor)
+        name = "first" if cursor is None else "second"
+        return ListToolsResult(
+            tools=[Tool(name=name, input_schema={"type": "object"})],
+            next_cursor="page-2" if cursor is None else None,
+        )
+
+    async def call_tool(
+        _context: ServerRequestContext[object], params: CallToolRequestParams,
+    ) -> CallToolResult:
+        calls.append(params)
+        return CallToolResult(content=[TextContent(type="text", text="local result")])
+
+    server: Server[object] = Server(
+        "test-external", on_list_tools=list_tools, on_call_tool=call_tool,
+    )
+    asgi_app = server.streamable_http_app(json_response=True, stateless_http=True)
+    token = "phase14-fake-local-token" if server_name == "github" else None
+    if token is not None:
+        monkeypatch.setenv("MCP_TOKENS__GITHUB", token)
+        mcp_registry = MCPServerRegistry(MCPServerConfig())
+    mcp_registry.get_servers(server_name).url = "http://localhost:8000/mcp"
+
+    async def local_server(scope: Scope, receive: Receive, send: Send) -> None:
+        expected = f"Bearer {token}".encode() if token is not None else None
+        assert dict(scope["headers"]).get(b"authorization") == expected
+        await asgi_app(scope, receive, send)
+
+    def open_http_client(*, headers: dict[str, str], timeout: Timeout) -> AsyncClient:
+        client = AsyncClient(
+            transport=ASGITransport(local_server), headers=headers, timeout=timeout,
+        )
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr("app.mcp.MCPClient.httpx2.AsyncClient", open_http_client)
+    client = MCPClient(mcp_registry)
+
+    async def verify() -> None:
+        async with asyncio.timeout(5), server.session_manager.run():
+            tools = await client.list_tools(f" {server_name.upper()} ")
+            assert [tool.name for tool in tools] == ["first", "second"]
+            result = await client.call_tool(server_name, "second", {"argument": 42})
+            assert result.content == [TextContent(type="text", text="local result")]
+
+    asyncio.run(verify())
+    assert cursors[:2] == [None, "page-2"]
+    assert [(entry.name, entry.arguments) for entry in calls] == [("second", {"argument": 42})]
+    assert len(clients) == 2 and all(client.is_closed for client in clients)
+
+
+@pytest.mark.parametrize("failure", ["unauthorized", "network", "timeout"])
+def test_mcp_transport_failures_are_safe_and_release_the_http_client(
+    mcp_registry: MCPServerRegistry, monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture, failure: str,
+) -> None:
+    token = "phase14-fake-transport-token"
+    monkeypatch.setenv("MCP_TOKENS__GITHUB", token)
+    client = MCPClient(MCPServerRegistry(MCPServerConfig()))
+    requests: list[Request] = []
+    clients: list[AsyncClient] = []
+
+    async def transport(request: Request) -> HTTPResponse:
+        requests.append(request)
+        if failure == "network":
+            raise ConnectError(token, request=request)
+        if failure == "timeout":
+            raise ReadTimeout(token, request=request)
+        return HTTPResponse(401, text=token)
+
+    def open_http_client(*, headers: dict[str, str], timeout: Timeout) -> AsyncClient:
+        result = AsyncClient(transport=MockTransport(transport), headers=headers, timeout=timeout)
+        clients.append(result)
+        return result
+
+    monkeypatch.setattr("app.mcp.MCPClient.httpx2.AsyncClient", open_http_client)
+    with pytest.raises(ToolExecutionError) as error:
+        asyncio.run(client.list_tools("github"))
+
+    assert requests
+    assert {request.headers["Authorization"] for request in requests} == {f"Bearer {token}"}
+    assert len(clients) == 1 and clients[0].is_closed
+    assert token not in str(error.value)
+    assert token not in caplog.text
+
+
+@pytest.mark.parametrize("unexpected", [False, True])
+def test_mcp_nested_errors_translate_only_expected_failures(
+    mcp_registry: MCPServerRegistry, monkeypatch: pytest.MonkeyPatch, unexpected: bool,
+) -> None:
+    failure = MCPError(INVALID_PARAMS, "remote MCP failure")
+    nested: ExceptionGroup[Exception] = ExceptionGroup(
+        "transport", [ExceptionGroup("client", [failure, OSError("network error")])],
+    )
+    if unexpected:
+        nested = ExceptionGroup("mixed", [nested, RuntimeError("programming error")])
+
+    sdk = MagicMock()
+    sdk.call_tool = AsyncMock(side_effect=nested)
+    sdk.__aenter__.return_value = sdk
+    http = MagicMock()
+    http.__aenter__.return_value = http
+    monkeypatch.setattr("app.mcp.MCPClient.Client", Mock(return_value=sdk))
+    monkeypatch.setattr("app.mcp.MCPClient.httpx2.AsyncClient", Mock(return_value=http))
+    client = MCPClient(mcp_registry)
+
+    if unexpected:
+        with pytest.raises(ExceptionGroup) as error:
+            asyncio.run(client.call_tool("ara", "test", {}))
+        assert error.value.subgroup(RuntimeError) is not None
+        assert error.value.subgroup(ToolExecutionError) is not None
+    else:
+        with pytest.raises(ToolExecutionError):
+            asyncio.run(client.call_tool("ara", "test", {}))
+
+    assert sdk.call_tool.await_args_list == [call("test", {})]
+    sdk.__aexit__.assert_awaited_once()
+    http.__aexit__.assert_awaited_once()
