@@ -48,6 +48,7 @@ Load the registry and client for outbound MCP calls. Start the ARA MCP server
 on /mcp for inbound calls using the shared tool registry and executor.
 
 Use the configured model tokenizer to cap output from the shared executor.
+Share one session operation manager between research, memory, and session mutations.
 
 Publish the database, LLM client, configurations, registry, executor, and shared
 session memory service through app.state.

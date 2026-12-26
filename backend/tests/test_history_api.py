@@ -10,7 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import get_database
+from app.core.dependencies import get_database, get_session_operation_manager
+from app.infraestructure.SessionOperationManager import SessionOperationManager
 from app.main import app
 from app.models.AgentExecution import AgentExecution
 from app.models.Artifact import Artifact
@@ -95,6 +96,8 @@ def history_client(
     factory.return_value.__aenter__.return_value = db
     database = SimpleNamespace(session_factory=factory)
     monkeypatch.setitem(app.dependency_overrides, get_database, lambda: database)
+    manager = SessionOperationManager()
+    monkeypatch.setitem(app.dependency_overrides, get_session_operation_manager, lambda: manager)
 
     # Exercise the registered app without starting external clients.
     client = TestClient(app)

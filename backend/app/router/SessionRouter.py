@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response, status
 
 from app.core.dependencies import get_agent_execution_service, get_session_service
 from app.dto.persistence.AgentExecutionDTO import AgentExecutionDTO
@@ -56,3 +56,14 @@ async def update_session(
 ) -> SessionDTO:
 
     return await service.update_session(session_id, request)
+
+"""
+Delete the requested session and return an empty response after cleanup.
+"""
+@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_session(
+    session_id: UUID,
+    service: Annotated[SessionService, Depends(get_session_service)],
+) -> Response:
+    await service.delete_session(session_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

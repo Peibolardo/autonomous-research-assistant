@@ -90,20 +90,36 @@ def get_database(request: Request) -> Database:
     return cast(Database, request.app.state.database)
 
 
+"""
+Retrieve the manager shared by session mutations and research runs.
+"""
 def get_session_operation_manager(request: Request) -> SessionOperationManager:
 
     return cast(SessionOperationManager, request.app.state.session_operation_manager,)
 
 
 """
+Provide artifact operations using the shared session factory and local document storage.
+"""
+def get_artifact_service(database: Annotated[Database, Depends(get_database)]) -> ArtifactService:
+
+    return ArtifactService(database.session_factory, DocumentGeneratorTool.STORAGE_DIR)
+
+"""
 Provide session operations backed by the shared async session factory.
 """
 def get_session_service(
         database: Annotated[Database, Depends(get_database)],
-        operation_manager: Annotated[SessionOperationManager,Depends(get_session_operation_manager),]
+        operation_manager: Annotated[
+            SessionOperationManager, Depends(get_session_operation_manager),
+        ],
+        artifact_service: Annotated[ArtifactService, Depends(get_artifact_service)],
         ) -> SessionService:
     
-    return SessionService(database.session_factory,  operation_manager = operation_manager)
+    return SessionService(
+        database.session_factory, operation_manager=operation_manager,
+        artifact_service=artifact_service,
+    )
 
 
 """
@@ -122,13 +138,6 @@ def get_session_memory_service(request: Request) -> SessionService:
 
     return cast(SessionService, request.app.state.session_memory_service)
 
-
-"""
-Provide artifact operations using the shared session factory and local document storage.
-"""
-def get_artifact_service(database: Annotated[Database, Depends(get_database)]) -> ArtifactService:
-
-    return ArtifactService(database.session_factory, DocumentGeneratorTool.STORAGE_DIR)
 
 """
 Provide request-scoped agent orchestration with access to the shared session memory worker.
