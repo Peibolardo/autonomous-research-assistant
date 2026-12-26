@@ -57,6 +57,7 @@ def test_agent_returns_generated_response(
     assert {definition["name"] for definition in definitions} == {
         "calculator",
         "document_generation",
+        "discover_mcp_tools",
         "web_fetch",
         "web_search",
     }

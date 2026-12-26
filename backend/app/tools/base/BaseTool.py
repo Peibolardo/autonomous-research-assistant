@@ -1,30 +1,31 @@
 from abc import ABC, abstractmethod
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from openai.types.responses import FunctionToolParam
 
 from app.tools.base.ToolParameters import ToolParameters
+from app.tools.ToolExecutionOutput import ToolExecutionOutput
 
 """
 Define the shared contract for tools exposed to the model. Subclasses declare
 a name, a description, and a Pydantic parameter model, and implement async
-execution that returns text.
+execution that returns text with optional metadata.
 """
 class BaseTool[ParametersT: ToolParameters](ABC):
     tool_type: ClassVar[Literal["function"]] = "function"
-    name: ClassVar[str]
-    description: ClassVar[str]
+    name: str
+    description: str
     parameters: type[ParametersT]
     strict: ClassVar[bool] = True
     # Opt in only when execution can safely overlap other tool calls.
     supports_concurrency: bool = False
 
     """
-    Run the tool with the validated parameter model and return a text result.
+    Run the tool with the validated parameter model and return text with optional metadata.
     Raise ToolExecutionError for expected failures the executor should report.
     """
     @abstractmethod
-    async def execute(self, arguments: ParametersT) -> str:
+    async def execute(self, arguments: ParametersT) -> str | ToolExecutionOutput:
         pass
 
     """
@@ -37,6 +38,21 @@ class BaseTool[ParametersT: ToolParameters](ABC):
             "type": self.tool_type,
             "name": self.name,
             "description": self.description,
-            "parameters": self.parameters.get_schema(),
+            "parameters": self.get_input_schema(),
             "strict": self.strict,
         }
+
+        
+    """
+    Return the JSON schema for this tool's input parameters.
+    """
+    def get_input_schema(self) -> dict[str, Any]:
+
+        return self.parameters.get_schema()
+
+    """
+    Parse the argument JSON with the tool's parameter model before execution.
+    """
+    def validate_arguments(self, arguments: str) -> ParametersT:
+
+        return self.parameters.model_validate_json(arguments)

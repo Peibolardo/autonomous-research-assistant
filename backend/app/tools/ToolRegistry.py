@@ -6,7 +6,10 @@ from app.exceptions.custom_exceptions.ToolsExceptions import (
     ToolAlreadyRegisteredError,
     ToolNotFoundError,
 )
+from app.mcp.MCPClient import MCPClient
 from app.tools.base.BaseTool import BaseTool
+from app.tools.implementations.mcp_discovery.MCPDiscoveryMetadata import MCPDiscoveryMetadata
+from app.tools.implementations.mcp_tool.MCPTool import MCPTool
 
 # Registered tools can use any parameter model.
 type RegisteredTool = BaseTool[Any]
@@ -53,3 +56,33 @@ class ToolRegistry:
     """
     def get_definitions(self) -> list[FunctionToolParam]:
         return [tool.get_definition() for tool in self.tools.values()]
+
+    """
+    Copy the registry entries so a run can add tools without changing the shared registry.
+    The existing tool instances are reused.
+    """
+    def copy(self) -> "ToolRegistry":
+
+        registry = ToolRegistry()
+        registry.tools = self.tools.copy()
+
+        return registry
+
+    """
+    Wrap discovered MCP tools with the supplied client and register them under
+    server-prefixed names. Skip tools whose local names are already registered.
+    """
+    def register_external_tools(self, metadata: MCPDiscoveryMetadata, mcp_client: MCPClient) -> None:
+
+        for tool in metadata.tools:
+
+            mcp_tool = MCPTool(
+                server_name=metadata.server_name,
+                tool=tool,
+                mcp_client=mcp_client,
+            )
+
+            if mcp_tool.name in self.tools:
+                continue
+
+            self.register_tool(mcp_tool)

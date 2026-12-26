@@ -40,6 +40,7 @@ from app.mappers.PersistenceMappers import PersistenceMappers
 from app.services.AgentExecutionService import AgentExecutionService
 from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
+from app.tools.ToolRegistry import ToolRegistry
 
 
 class AgentService:
@@ -47,7 +48,8 @@ class AgentService:
     logger = logging.getLogger(__name__)
 
     """
-    Keep the persistence services, model configuration, agent, and session memory dependencies.
+    Keep the persistence services, model configuration, agent, session memory,
+    and shared tool registry.
     """
     def __init__(
             self,
@@ -55,6 +57,7 @@ class AgentService:
             execution_service: AgentExecutionService,
             config: ModelConfig,
             agent: Agent,
+            tool_registry: ToolRegistry,
             *,
             artifact_service: ArtifactService,
             session_memory_service: SessionService,
@@ -68,6 +71,8 @@ class AgentService:
             self.agent = agent
             self.artifact_service = artifact_service
             self.session_memory_service = session_memory_service
+
+            self.tool_registry = tool_registry
 
 
     """
@@ -86,6 +91,9 @@ class AgentService:
             session_id, request.message, self.config.model,
         )
 
+        # Copy the shared registry so discovered tools stay local to this run.
+        initialized_tool_registry= self.tool_registry.copy()
+
         steps: list[ExecutionStepDTO] = []
         artifacts: list[ArtifactDTO] = []
 
@@ -103,6 +111,7 @@ class AgentService:
                     publisher=publisher,
                     session_summary=session_summary,
                     artifact_context=artifact_context,
+                    tool_registry=initialized_tool_registry
                 )
             finally:
                 await publisher.close()

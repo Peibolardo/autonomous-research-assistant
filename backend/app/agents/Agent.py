@@ -21,6 +21,7 @@ from app.dto.llms.LLMRequest import LLMRequest
 from app.dto.llms.LLMResponse import LLMResponse
 from app.dto.tools.ToolBatch import ToolBatch
 from app.dto.tools.ToolCall import ToolCall
+from app.dto.tools.ToolResult import ToolResult
 from app.enums.AgentStatus import AgentStatus
 from app.enums.AgentTerminationReason import AgentTerminationReason
 from app.enums.ExecutionStepType import ExecutionStepType
@@ -42,10 +43,13 @@ from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.AgentMappers import AgentMappers
 from app.mappers.ToolMappers import ToolMappers
+from app.mcp.MCPClient import MCPClient
 from app.policies.AgentExecutionPolicy import AgentExecutionPolicy
 from app.state.AgentState import AgentState
 from app.state.ExecutionState import ExecutionState
 from app.state.ResearchState import ResearchState
+from app.tools.implementations.mcp_discovery.MCPDiscoveryMetadata import MCPDiscoveryMetadata
+from app.tools.implementations.mcp_discovery.MCPDiscoveryTool import MCPDiscoveryTool
 from app.tools.ToolBatchExecutor import ToolBatchExecutor
 from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
@@ -74,16 +78,19 @@ class Agent:
         PROMPTS_DIR / "repetition_warning_prompt.txt"
     ).read_text(encoding="utf-8").strip()
 
+    """
+    Keep the LLM and MCP clients and initialize the model and execution settings.
+    """
     def __init__(
         self,
         llm_client: LLMClient,
+        mcp_client: MCPClient,
         config: ModelConfig,
         agent_config: AgentConfig,
-        tool_registry: ToolRegistry,
-        tool_executor: ToolExecutor,
     ) -> None:
 
         self.llm_client = llm_client
+        self.mcp_client = mcp_client
         self.logger = logging.getLogger(__name__)
 
         # Initialize the model configuration for the agent.
@@ -96,10 +103,6 @@ class Agent:
 
         # Initialize the capabilities based on the configured model.
         self.capabilities = registry.get_model_capabilities(self.model_config.model)
-
-        # Keep the tool registry and use the shared executor for each admitted batch.
-        self.tool_registry = tool_registry
-        self.tool_batch_executor = ToolBatchExecutor(tool_executor)
 
         # Keep the agent execution limits supplied at startup.
         self.agent_config = agent_config
@@ -128,11 +131,13 @@ class Agent:
 
     """
     Create fresh run state and execute the agent within its configured deadline.
+    Use the supplied registry for the tools available during this run.
     Translate expiration of that deadline into AgentTimeoutError. Timeouts from
     underlying operations propagate when the run deadline has not expired.
     """
     async def run(
         self, publisher: PublisherService, execution_id: UUID, message: str, session_summary: str | None = None, artifact_context: str | None = None,
+        *, tool_registry: ToolRegistry,
     ) -> AgentResponse:
 
         # Create fresh state and retain the original request for each model invocation.
@@ -150,7 +155,7 @@ class Agent:
 
         try:
             async with timeout:
-                response = await self._execute_loop(state, publisher)
+                response = await self._execute_loop(state, publisher, tool_registry)
 
         except TimeoutError as exc:
 
@@ -219,24 +224,30 @@ class Agent:
     Send the user message and available tool definitions to the model.
     Preserve response items and append tool results for subsequent requests.
     Accumulate usage and execute each admitted tool batch within the configured limits.
+    Add discovered MCP tools to the run's registry for subsequent model requests.
     Return on natural completion, or use the reserved synthesis call when
     a tool-call, token, or iteration limit ends tool-enabled execution.
     Raise if a model response fails or the remaining budget blocks synthesis.
     """
-    async def _execute_loop(self, state: AgentState, publisher: PublisherService) -> LLMResponse:
+    async def _execute_loop(self, state: AgentState, publisher: PublisherService, tool_registry: ToolRegistry) -> LLMResponse:
 
         # Reserve one model invocation for final synthesis.
         execution_limit = self.agent_config.max_iterations - 1
 
-        # Get all tools registered
-        tools = self.tool_registry.get_definitions()
-
+        # Start with the tool definitions available in this run's registry.
+        tools = tool_registry.get_definitions()
+        
         # Initialize the tool repetition flag
         repetition_detected = False
+        new_tools_added = False
         response: LLMResponse | None = None
+
+        # Use the same run registry to list tools and execute each batch.
+        tool_batch_executor = ToolBatchExecutor(ToolExecutor(tool_registry, self.token_estimator,))
 
         for iteration in range(1, execution_limit + 1):
 
+            # Check the run's remaining token budget before preparing a model request.
             self.execution_policy.validate_remaining_token_budget(state.execution)
 
             context = self._build_research_context(
@@ -245,7 +256,13 @@ class Agent:
                 iteration == execution_limit,
             )
 
-            # Set the artifact_generated to False
+            # Refresh tool definitions for the next model request after MCP discovery.
+            if new_tools_added:
+                tools = tool_registry.get_definitions()
+
+            new_tools_added = False
+
+            # Track whether this iteration generated an artifact to evaluate.
             artifact_generated = False
 
             repetition_detected = False
@@ -299,7 +316,6 @@ class Agent:
             await publisher.publish_llm_started(operation_context)
 
             try:
-
                 response = await self.llm_client.generate(request)
 
             except (
@@ -327,18 +343,10 @@ class Agent:
             # Synthesize from the existing context if the model hits its output token limit.
             if response.status != "completed":
                 if (response.status == "incomplete" and response.incomplete_reason == "max_output_tokens"):
-                    self.logger.warning(
-                        "LLM response reached its output token limit | iteration=%d",
-                        state.execution.iteration,
-                    )
-
+                    self.logger.warning( "LLM response reached its output token limit | iteration=%d",state.execution.iteration,)
                     return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT, publisher)
 
-                self.logger.error(
-                    "LLM response incomplete or failed | status=%s | reason=%s",
-                    response.status,
-                    response.incomplete_reason,
-                )
+                self.logger.error("LLM response incomplete or failed | status=%s | reason=%s", response.status, response.incomplete_reason,)
                 raise AgentExecutionError(f"LLM response status: {response.status}")
 
             # Check natural completion inside the iterations
@@ -385,7 +393,7 @@ class Agent:
                     for tool_call in batch.allowed_calls
                 }
 
-                executed_results = await self.tool_batch_executor.execute_batch(
+                executed_results = await tool_batch_executor.execute_batch(
                     batch.allowed_calls, self.agent_config.max_concurrent_tool_calls, operation_contexts,  publisher, self.agent_config.max_tool_output_tokens
                 )
 
@@ -416,6 +424,10 @@ class Agent:
 
                 elif result.success:
                     status = ToolExecutionStatus.COMPLETED
+
+                    # Register discovered external MCP tools for this run.
+                    self._register_external_tools(result, tool_registry)
+                    new_tools_added = True
 
                 else:
                     status = ToolExecutionStatus.FAILED
@@ -922,3 +934,13 @@ class Agent:
             await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc), step_type=ExecutionStepType.EVALUATION)
 
             return None
+
+    """
+    Register tools in this run's registry when a successful MCP discovery
+    result includes the server name and remote tool definitions.
+    """
+    def _register_external_tools(self, result: ToolResult, tool_registry: ToolRegistry) -> None:
+
+        if (result.success and result.name == MCPDiscoveryTool.name and isinstance(result.metadata, MCPDiscoveryMetadata)):
+
+            tool_registry.register_external_tools(result.metadata, self.mcp_client)

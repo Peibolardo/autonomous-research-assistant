@@ -7,6 +7,7 @@ from app.client.LLMClient import LLMClient
 from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.database.Database import Database
+from app.mcp.MCPClient import MCPClient
 from app.services.AgentExecutionService import AgentExecutionService
 from app.services.AgentService import AgentService
 from app.services.ArtifactService import ArtifactService
@@ -22,6 +23,13 @@ Retrieve the shared LLM client.
 """
 def get_llm_client(request: Request) -> LLMClient:
     return cast(LLMClient, request.app.state.llm_client)
+
+
+"""
+Retrieve the shared MCP client initialized by the application lifespan.
+"""
+def get_mcp_client(request: Request) -> MCPClient:
+    return cast(MCPClient, request.app.state.mcp_client)
 
 
 """
@@ -53,23 +61,21 @@ def get_tool_executor(request: Request) -> ToolExecutor:
 
 
 """
-Create an agent for the request using the shared client, configurations,
-registry, and executor.
+Create an agent for the request using the shared LLM and MCP clients and
+model and agent configurations. AgentService supplies the run's tool registry.
 """
 def get_agent(
     llm_client: Annotated[LLMClient, Depends(get_llm_client)],
+    mcp_client: Annotated[MCPClient, Depends(get_mcp_client)],
     config: Annotated[ModelConfig, Depends(get_model_config)],
     agent_config: Annotated[AgentConfig, Depends(get_agent_config)],
-    tool_registry: Annotated[ToolRegistry, Depends(get_tool_registry)],
-    tool_executor: Annotated[ToolExecutor, Depends(get_tool_executor)],
 
 ) -> Agent:
     return Agent(
         llm_client=llm_client,
+        mcp_client=mcp_client,
         config=config,
         agent_config=agent_config,
-        tool_registry=tool_registry,
-        tool_executor=tool_executor,
     )
 
 
@@ -122,6 +128,7 @@ def get_agent_service(
     agent: Annotated[Agent, Depends(get_agent)],
     artifact_service: Annotated[ArtifactService, Depends(get_artifact_service)],
     session_memory_service: Annotated[SessionService, Depends(get_session_memory_service)],
+    tool_registry: Annotated[ToolRegistry, Depends(get_tool_registry)],
 ) -> AgentService:
     return AgentService(
         session_service=session_service,
@@ -130,4 +137,5 @@ def get_agent_service(
         agent=agent,
         artifact_service=artifact_service,
         session_memory_service=session_memory_service,
+        tool_registry=tool_registry
     )

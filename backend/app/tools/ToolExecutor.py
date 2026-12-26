@@ -12,6 +12,7 @@ from app.exceptions.custom_exceptions.ToolsExceptions import (
     ToolValidationError,
 )
 from app.infraestructure.TokenEstimator import TokenEstimator
+from app.tools.ToolExecutionOutput import ToolExecutionOutput
 from app.tools.ToolRegistry import ToolRegistry
 
 """
@@ -30,7 +31,8 @@ class ToolExecutor:
 
     """
     Look up the requested tool, parse and validate its JSON arguments with its
-    parameter model, and await execution. Return the text output on success.
+    parameter model, and await execution. Return the text output and keep any
+    internal metadata on success.
     Unknown tools, invalid arguments, and expected execution failures return
     a failed ToolResult with a public message. Unexpected exceptions propagate.
     Measure execution in seconds after validation and cap the successful output.
@@ -42,27 +44,33 @@ class ToolExecutor:
             self.logger.info("Executing tool %r", tool.name)
 
             try:
-                arguments = tool.parameters.model_validate_json(call.arguments)
+                # Check the argument received are correct
+                arguments = tool.validate_arguments(call.arguments)
 
             except ValidationError as exc:
                 raise ToolValidationError(f"Invalid arguments for tool '{call.name}'") from exc
 
             start_time = perf_counter()
-            result = await tool.execute(arguments)
+
+            # Measure the tool call before counting or truncating its output.
+            execution_output = await tool.execute(arguments)
             execution_time: float | None = perf_counter() - start_time
+
+            # Keep internal metadata separate so only the text counts toward the output limit.
+            if isinstance(execution_output, ToolExecutionOutput):
+                result = execution_output.output
+                metadata = execution_output.metadata
+            else:
+                result = execution_output
+                metadata = None
 
             output_tokens = self.estimator.count_tokens(result)
 
             truncated = output_tokens > max_tool_output_tokens
 
             if truncated:
+                self.logger.info("Truncating tool output | tool=%s | original_tokens=%d | limit=%d", tool.name, output_tokens, max_tool_output_tokens)
 
-                self.logger.info(
-                        "Truncating tool output | tool=%s | original_tokens=%d | limit=%d",
-                        tool.name,
-                        output_tokens,
-                        max_tool_output_tokens,
-                    )
                 result = self._truncate_tool_output(result ,max_tool_output_tokens)
 
             self.logger.info("Tool executed successfully: %s", tool.name)
@@ -72,6 +80,7 @@ class ToolExecutor:
                 name=call.name,
                 success=True,
                 output=result,
+                metadata=metadata,
                 truncated=truncated,
                 execution_time=execution_time,
             )
@@ -96,11 +105,7 @@ class ToolExecutor:
     """
     Shorten tool text and preserve JSON metadata when the content field can be reduced.
     """
-    def _truncate_tool_output(
-        self,
-        result: str,
-        max_tool_output_tokens: int,
-    ) -> str:
+    def _truncate_tool_output(self, result: str, max_tool_output_tokens: int) -> str:
 
         try:
             parsed_result = json.loads(result)
@@ -115,6 +120,7 @@ class ToolExecutor:
 
             if isinstance(content, str):
 
+                # Reserve tokens for the JSON wrapper before shortening its content.
                 parsed_result["content"] = ""
 
                 metadata_tokens = self.estimator.count_tokens(json.dumps(parsed_result, ensure_ascii=False))
@@ -137,13 +143,9 @@ class ToolExecutor:
                     if available_content_tokens == 0:
                         break
 
+                    # JSON escaping can increase the token count after serialization.
                     excess_tokens = output_tokens - max_tool_output_tokens
 
-                    available_content_tokens = max(
-                        0,
-                        available_content_tokens - excess_tokens,
-                    )
+                    available_content_tokens = max(0, available_content_tokens - excess_tokens)
 
-        raise ToolExecutionError(
-            "Tool output cannot be safely truncated within the token limit."
-        )
+        raise ToolExecutionError("Tool output cannot be safely truncated within the token limit.")

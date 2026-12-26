@@ -322,6 +322,7 @@ def test_builtin_function_schemas_use_openai_strict_mode(agent_client: TestClien
         "web_search": {"query": "string", "max_results": "integer"},
         "web_fetch": {"url": "string"},
         "document_generation": {"title": "string", "content": "string"},
+        "discover_mcp_tools": {"server_name": "string"},
     }
     definitions = registry.get_definitions()
     assert {definition["name"] for definition in definitions} == expected_properties.keys()

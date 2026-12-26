@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from openai import AsyncOpenAI
+from starlette.routing import Mount
 from tavily import AsyncTavilyClient
 
 from app.client.OpenAIClient import OpenAIClient
@@ -16,12 +17,18 @@ from app.core.config import Settings
 from app.database.Database import Database
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
+from app.mcp.MCPClient import MCPClient
+from app.mcp.MCPServer import create_mcp_server
+from app.mcp.MCPServerConfig import MCPServerConfig
+from app.mcp.MCPServerRegistry import MCPServerRegistry
+from app.mcp.MCPToolHandlers import MCPToolHandlers
 from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
     DocumentGeneratorTool,
 )
+from app.tools.implementations.mcp_discovery.MCPDiscoveryTool import MCPDiscoveryTool
 from app.tools.implementations.web_fetch.WebFetchTool import WebFetchTool
 from app.tools.implementations.web_search.WebSearchTool import WebSearchTool
 from app.tools.ToolExecutor import ToolExecutor
@@ -31,12 +38,15 @@ logger = logging.getLogger(__name__)
 
 
 """
-Initialize the PostgreSQL connection pool and both shared SDK clients at startup.
+Initialize PostgreSQL, the OpenAI and Tavily clients, and the MCP integration at startup.
 
 Verify the database connection before opening the SDK clients. Use OpenAIClient
 for LLM requests and share AsyncTavilyClient between web search and web fetch.
 
-Use the configured model tokenizer to cap tool output in the shared executor.
+Load the registry and client for outbound MCP calls. Start the ARA MCP server
+on /mcp for inbound calls using the shared tool registry and executor.
+
+Use the configured model tokenizer to cap output from the shared executor.
 
 Publish the database, LLM client, configurations, registry, executor, and shared
 session memory service through app.state.
@@ -52,6 +62,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     tavily_settings = TavilySettings()  # type: ignore[call-arg]
     model_config = ModelConfig()
     agent_config = AgentConfig()
+    mcp_server_config = MCPServerConfig()
     settings = Settings()
 
     capabilities_registry = ModelCapabilitiesRegistry()
@@ -67,17 +78,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.info("PostgreSQL connection established")
 
         async with (
-            AsyncOpenAI(
-                api_key=openai_settings.openai_api_key.get_secret_value(),
-                timeout=openai_settings.openai_timeout,
-                max_retries=openai_settings.openai_max_retries,
-            ) as client,
-            AsyncTavilyClient(
-                api_key=tavily_settings.tavily_api_key.get_secret_value(),
-            ) as tavily_client,
+            AsyncOpenAI(api_key=openai_settings.openai_api_key.get_secret_value(), timeout=openai_settings.openai_timeout, max_retries=openai_settings.openai_max_retries
+                        ) as client,
+            AsyncTavilyClient(api_key=tavily_settings.tavily_api_key.get_secret_value()
+                              ) as tavily_client,
         ):
+
+            # Load the configured servers for outbound MCP discovery and calls.
+            mcp_server_registry = MCPServerRegistry(mcp_server_config)
+            mcp_client = MCPClient(mcp_server_registry)
             tool_registry = ToolRegistry()
-            await register_tools(tool_registry, tavily_client)
+
+            await register_tools(tool_registry, tavily_client, mcp_client)
 
             llm_client = OpenAIClient(client)
             session_memory_service = SessionService(
@@ -95,13 +107,36 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             app.state.tool_registry = tool_registry
             app.state.tool_executor = ToolExecutor(tool_registry, TokenEstimator(model_config.model))
             app.state.database = database
+            app.state.mcp_registry = mcp_server_registry
+            app.state.mcp_client = mcp_client
 
             logger.info("OpenAI client initialized with model %s", model_config.model)
             logger.info("Connection established with %s", model_config.model)
 
 
             try:
-                yield
+                # Initialize the MCP server with a fresh session manager at each startup.
+                native_registry = tool_registry.copy()
+                native_registry.tools.pop(MCPDiscoveryTool.name)
+                mcp_server = create_mcp_server(MCPToolHandlers(native_registry, app.state.tool_executor))
+                mcp_app = mcp_server.streamable_http_app(streamable_http_path="/")
+                mcp_route = Mount("/mcp", app=mcp_app)
+                
+                # Save the MCP server in app.state.
+                app.state.mcp_server = mcp_server
+
+                # Keep the /mcp route mounted while its session manager is running.
+                async with mcp_server.session_manager.run():
+                    app.router.routes.append(mcp_route)
+                    try:
+                        logger.info("MCP server initialized")
+                        yield
+                        
+                    finally:
+                        app.router.routes.remove(mcp_route)
+
+                logger.info("MCP server stopped")
+
             finally:
                 await session_memory_service.close_summarization()
 
@@ -114,10 +149,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 """
 Register the built-in tools at startup. Inject the shared Tavily client
 into web search and web fetch so both reuse its connection pool. Document
-generation writes the supplied report to local storage.
+generation writes the supplied report to local storage. The MCP discovery
+tool uses the shared MCP client to access configured external servers.
 """
-async def register_tools(registry: ToolRegistry, tavily_client: AsyncTavilyClient) -> None:
+async def register_tools(registry: ToolRegistry, tavily_client: AsyncTavilyClient, mcp_client: MCPClient) -> None:
     registry.register_tool(CalculatorTool())
     registry.register_tool(WebSearchTool(tavily_client))
     registry.register_tool(WebFetchTool(tavily_client))
     registry.register_tool(DocumentGeneratorTool())
+    registry.register_tool(MCPDiscoveryTool(mcp_client))

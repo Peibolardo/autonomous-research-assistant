@@ -21,3 +21,7 @@ docker logs -f ara-backend
 To go into the container to execute commands
 
 docker exec -it ara-backend bash
+
+Test MCP Server:
+
+npx -y @modelcontextprotocol/inspector

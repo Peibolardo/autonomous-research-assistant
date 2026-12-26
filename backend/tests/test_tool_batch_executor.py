@@ -15,6 +15,7 @@ from app.dto.tools.ToolResult import ToolResult
 from app.infraestructure.PublisherService import PublisherService
 from app.state.ExecutionState import ExecutionState
 from app.tools.ToolBatchExecutor import ToolBatchExecutor
+from app.tools.ToolExecutor import ToolExecutor
 
 
 @pytest.fixture
@@ -239,7 +240,7 @@ def test_global_agent_timeout_interrupts_the_concurrent_batch(
             cleaned.add(call.call_id)
         return success(call)
 
-    monkeypatch.setattr(app.state.tool_executor, "execute_tool", execute)
+    monkeypatch.setattr(ToolExecutor, "execute_tool", staticmethod(execute))
     output = [
         ResponseFunctionToolCall(
             type="function_call", call_id=call_id, name="calculator", arguments=arguments
@@ -266,8 +267,7 @@ def test_batch_preparation_reserves_repeats_without_mutating_state(
         llm_client=app.state.llm_client,
         config=app.state.model_config,
         agent_config=app.state.agent_config,
-        tool_registry=app.state.tool_registry,
-        tool_executor=app.state.tool_executor,
+        mcp_client=app.state.mcp_client,
     )
     state = ExecutionState(tool_calls_count=1, tool_call_history={'calculator:{"a":1,"b":2}': 1})
     original = state.model_copy(deep=True)
@@ -303,7 +303,7 @@ def test_fully_rejected_batch_sends_failed_outputs_after_an_expected_tool_error(
     timer = Mock(side_effect=[0.0, 0.5, 1.0, 2.0, 2.5, 3.5, 4.0])
     monkeypatch.setattr("app.agents.Agent.perf_counter", timer)
     execute = AsyncMock(wraps=app.state.tool_executor.execute_tool)
-    monkeypatch.setattr(app.state.tool_executor, "execute_tool", execute)
+    monkeypatch.setattr(ToolExecutor, "execute_tool", execute)
     execute_batch = AsyncMock(wraps=ToolBatchExecutor(app.state.tool_executor).execute_batch)
     monkeypatch.setattr(ToolBatchExecutor, "execute_batch", execute_batch)
     calls = [
