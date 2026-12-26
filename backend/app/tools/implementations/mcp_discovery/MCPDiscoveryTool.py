@@ -1,7 +1,7 @@
 from openai.types.responses import FunctionToolParam
 
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
-from app.mcp.MCPClient import MCPClient
+from app.mcp.client.MCPClient import MCPClient
 from app.tools.base.BaseTool import BaseTool
 from app.tools.implementations.mcp_discovery.MCPDiscoveryMetadata import MCPDiscoveryMetadata
 from app.tools.implementations.mcp_discovery.MCPDiscoveryParameters import MCPDiscoveryParameters

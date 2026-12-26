@@ -17,11 +17,11 @@ from app.core.config import Settings
 from app.database.Database import Database
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
-from app.mcp.MCPClient import MCPClient
-from app.mcp.MCPServer import create_mcp_server
-from app.mcp.MCPServerConfig import MCPServerConfig
-from app.mcp.MCPServerRegistry import MCPServerRegistry
-from app.mcp.MCPToolHandlers import MCPToolHandlers
+from app.mcp.client.MCPClient import MCPClient
+from app.mcp.client.MCPServerConfig import MCPServerConfig
+from app.mcp.client.MCPServerRegistry import MCPServerRegistry
+from app.mcp.server.MCPServer import create_mcp_server
+from app.mcp.server.MCPToolHandlers import MCPToolHandlers
 from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool

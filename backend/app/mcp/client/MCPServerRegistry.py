@@ -1,6 +1,6 @@
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
-from app.mcp.MCPExternalServer import MCPExternalServer
-from app.mcp.MCPServerConfig import MCPServerConfig
+from app.mcp.client.MCPExternalServer import MCPExternalServer
+from app.mcp.client.MCPServerConfig import MCPServerConfig
 
 MCPSERVERS: dict[str, MCPExternalServer] = {
     "github": MCPExternalServer(

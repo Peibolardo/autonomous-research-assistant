@@ -3,7 +3,7 @@ from typing import Any
 from mcp.server import Server, ServerRequestContext
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, PaginatedRequestParams
 
-from app.mcp.MCPToolHandlers import MCPToolHandlers
+from app.mcp.server.MCPToolHandlers import MCPToolHandlers
 
 """
 Create the MCP server and connect its tool callbacks to the shared application handlers.

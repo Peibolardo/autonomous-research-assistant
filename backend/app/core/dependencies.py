@@ -7,7 +7,7 @@ from app.client.LLMClient import LLMClient
 from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.database.Database import Database
-from app.mcp.MCPClient import MCPClient
+from app.mcp.client.MCPClient import MCPClient
 from app.services.AgentExecutionService import AgentExecutionService
 from app.services.AgentService import AgentService
 from app.services.ArtifactService import ArtifactService

@@ -14,9 +14,9 @@ from stream_support import done_payload
 from app.dto.tools.ToolCall import ToolCall
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.ToolMappers import ToolMappers
-from app.mcp.MCPClient import MCPClient
-from app.mcp.MCPServerConfig import MCPServerConfig
-from app.mcp.MCPServerRegistry import MCPServerRegistry
+from app.mcp.client.MCPClient import MCPClient
+from app.mcp.client.MCPServerConfig import MCPServerConfig
+from app.mcp.client.MCPServerRegistry import MCPServerRegistry
 from app.tools.implementations.mcp_discovery.MCPDiscoveryMetadata import MCPDiscoveryMetadata
 from app.tools.implementations.mcp_discovery.MCPDiscoveryTool import MCPDiscoveryTool
 from app.tools.implementations.mcp_tool.MCPTool import MCPTool

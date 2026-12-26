@@ -43,7 +43,7 @@ from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.AgentMappers import AgentMappers
 from app.mappers.ToolMappers import ToolMappers
-from app.mcp.MCPClient import MCPClient
+from app.mcp.client.MCPClient import MCPClient
 from app.policies.AgentExecutionPolicy import AgentExecutionPolicy
 from app.state.AgentState import AgentState
 from app.state.ExecutionState import ExecutionState

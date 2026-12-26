@@ -9,8 +9,8 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, Tool
 
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
-from app.mcp.MCPExternalServer import MCPExternalServer
-from app.mcp.MCPServerRegistry import MCPServerRegistry
+from app.mcp.client.MCPExternalServer import MCPExternalServer
+from app.mcp.client.MCPServerRegistry import MCPServerRegistry
 
 """
 Discover and call tools on external MCP servers configured in the registry.

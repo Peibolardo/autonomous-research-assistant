@@ -28,9 +28,9 @@ from pydantic import SecretStr
 from starlette.types import Receive, Scope, Send
 
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
-from app.mcp.MCPClient import MCPClient
-from app.mcp.MCPServerConfig import MCPServerConfig
-from app.mcp.MCPServerRegistry import MCPServerRegistry
+from app.mcp.client.MCPClient import MCPClient
+from app.mcp.client.MCPServerConfig import MCPServerConfig
+from app.mcp.client.MCPServerRegistry import MCPServerRegistry
 
 
 @pytest.fixture
@@ -111,7 +111,7 @@ def test_mcp_client_paginates_and_calls_a_local_server_with_owned_connections(
         clients.append(client)
         return client
 
-    monkeypatch.setattr("app.mcp.MCPClient.httpx2.AsyncClient", open_http_client)
+    monkeypatch.setattr("app.mcp.client.MCPClient.httpx2.AsyncClient", open_http_client)
     client = MCPClient(mcp_registry)
 
     async def verify() -> None:
@@ -151,7 +151,7 @@ def test_mcp_transport_failures_are_safe_and_release_the_http_client(
         clients.append(result)
         return result
 
-    monkeypatch.setattr("app.mcp.MCPClient.httpx2.AsyncClient", open_http_client)
+    monkeypatch.setattr("app.mcp.client.MCPClient.httpx2.AsyncClient", open_http_client)
     with pytest.raises(ToolExecutionError) as error:
         asyncio.run(client.list_tools("github"))
 
@@ -178,8 +178,8 @@ def test_mcp_nested_errors_translate_only_expected_failures(
     sdk.__aenter__.return_value = sdk
     http = MagicMock()
     http.__aenter__.return_value = http
-    monkeypatch.setattr("app.mcp.MCPClient.Client", Mock(return_value=sdk))
-    monkeypatch.setattr("app.mcp.MCPClient.httpx2.AsyncClient", Mock(return_value=http))
+    monkeypatch.setattr("app.mcp.client.MCPClient.Client", Mock(return_value=sdk))
+    monkeypatch.setattr("app.mcp.client.MCPClient.httpx2.AsyncClient", Mock(return_value=http))
     client = MCPClient(mcp_registry)
 
     if unexpected:
