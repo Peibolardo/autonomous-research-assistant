@@ -1,7 +1,7 @@
 from pydantic import BaseModel, SecretStr
 
 """
-Describe an external MCP server by its registry name, purpose, and endpoint URL.
+Describe a server's registry name, purpose, endpoint URL, and authentication settings.
 """
 class MCPExternalServer(BaseModel):
 

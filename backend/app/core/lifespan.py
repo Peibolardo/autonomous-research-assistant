@@ -43,9 +43,10 @@ Initialize PostgreSQL, the OpenAI and Tavily clients, and the MCP integration at
 Verify the database connection before opening the SDK clients. Use OpenAIClient
 for LLM requests and share AsyncTavilyClient between web search and web fetch.
 
-Initialize the external MCP registry and client, then start the ARA MCP server.
+Load the registry and client for outbound MCP calls. Start the ARA MCP server
+on /mcp for inbound calls using the shared tool registry and executor.
 
-Use the configured model tokenizer to cap tool output in the shared executor.
+Use the configured model tokenizer to cap output from the shared executor.
 
 Publish the database, LLM client, configurations, registry, executor, and shared
 session memory service through app.state.
@@ -83,7 +84,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                               ) as tavily_client,
         ):
 
-            # Initialize the MCP registry and client
+            # Load the configured servers for outbound MCP discovery and calls.
             mcp_server_registry = MCPServerRegistry(mcp_server_config)
             mcp_client = MCPClient(mcp_server_registry)
             tool_registry = ToolRegistry()
@@ -122,7 +123,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 # Save the MCP server in app.state.
                 app.state.mcp_server = mcp_server
 
-                # Start the MCP session manager.
+                # Keep the /mcp route mounted while its session manager is running.
                 async with mcp_server.session_manager.run():
                     app.router.routes.append(mcp_route)
                     try:

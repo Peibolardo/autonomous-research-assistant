@@ -234,7 +234,7 @@ class Agent:
         # Reserve one model invocation for final synthesis.
         execution_limit = self.agent_config.max_iterations - 1
 
-        # Get all tools registered
+        # Start with the tool definitions available in this run's registry.
         tools = tool_registry.get_definitions()
         
         # Initialize the tool repetition flag
@@ -247,7 +247,7 @@ class Agent:
 
         for iteration in range(1, execution_limit + 1):
 
-            # Check if the threshold for tokens usage is reached
+            # Check the run's remaining token budget before preparing a model request.
             self.execution_policy.validate_remaining_token_budget(state.execution)
 
             context = self._build_research_context(
@@ -262,7 +262,7 @@ class Agent:
 
             new_tools_added = False
 
-            # Set the artifact_generated to False
+            # Track whether this iteration generated an artifact to evaluate.
             artifact_generated = False
 
             repetition_detected = False

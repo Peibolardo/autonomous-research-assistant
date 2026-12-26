@@ -2,7 +2,8 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 """
-Read MCP server settings from the environment and local .env file.
+Load MCP tokens by server name from the environment or local .env file.
+For example, MCP_TOKENS__GITHUB configures the GitHub token.
 """
 class MCPServerConfig(BaseSettings):
 

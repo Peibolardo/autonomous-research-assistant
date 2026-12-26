@@ -17,7 +17,7 @@ from app.tools.ToolExecutor import ToolExecutor
 from app.tools.ToolRegistry import ToolRegistry
 
 """
-Expose registered ARA tools through MCP using the shared tool executor.
+Expose tools from the shared ARA registry to inbound MCP clients.
 """
 class MCPToolHandlers:
 
@@ -42,7 +42,7 @@ class MCPToolHandlers:
         # Initialize the MCP tool list
         tools: list[Tool] = []
 
-        # Get the registered tool definitions
+        # Reuse the shared definitions exposed to the model.
         for tool in self.registry.get_definitions():
 
             # Map the tools to the MCP tool list
@@ -66,7 +66,7 @@ class MCPToolHandlers:
         if params.name not in self.registry.tools:
             raise MCPError(INVALID_PARAMS, f"Unknown tool: {params.name}")
 
-        # Create the tool DTO to execute
+        # Use the same tool call format as the agent so validation runs through ToolExecutor.
         tool = ToolCall(
             call_id=str(uuid4()),
             name=params.name,

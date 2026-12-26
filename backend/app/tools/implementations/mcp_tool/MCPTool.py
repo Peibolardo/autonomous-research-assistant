@@ -17,6 +17,7 @@ Expose a remote MCP tool under a local name and forward calls to its server.
 class MCPTool(BaseTool[MCPToolParameters]):
     
     parameters = MCPToolParameters
+    # Remote schemas can use features outside OpenAI's strict schema subset.
     strict = False
 
     """
@@ -42,7 +43,8 @@ class MCPTool(BaseTool[MCPToolParameters]):
 
 
     """
-    Parse the arguments as a JSON object and wrap them for execution.
+    Parse the arguments as a JSON object and wrap them for execution. Leave
+    schema-specific validation to the remote server.
     """
     def validate_arguments(self, arguments: str) -> MCPToolParameters:
 

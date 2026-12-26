@@ -61,8 +61,8 @@ def get_tool_executor(request: Request) -> ToolExecutor:
 
 
 """
-Create an agent for the request using the shared LLM and MCP clients,
-configurations, and tool executor.
+Create an agent for the request using the shared LLM and MCP clients and
+model and agent configurations. AgentService supplies the run's tool registry.
 """
 def get_agent(
     llm_client: Annotated[LLMClient, Depends(get_llm_client)],

@@ -5,7 +5,8 @@ import type ExecutionStep from '../interfaces/ExecutionStep.js'
 import type { TimelineStep } from '../interfaces/Workspace.js'
 
 /**
- * Read POST-based SSE until the server emits a terminal event.
+ * Read POST-based SSE until the server emits a terminal event. Treat a closed
+ * stream without a terminal event as an interrupted execution.
  */
 export async function readExecutionStream(response: Response, onEvent: (event: ExecutionEvent) => void): Promise<void> {
     if (!response.body) {

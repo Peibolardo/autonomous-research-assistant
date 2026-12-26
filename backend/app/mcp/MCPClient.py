@@ -22,7 +22,7 @@ class MCPClient:
     """
     def __init__(self, mcp_registry: MCPServerRegistry) -> None:
 
-        # Initialize registry
+        # Resolve outbound endpoints and tokens through the registry.
         self.mcp_registry = mcp_registry
 
     """
@@ -32,7 +32,7 @@ class MCPClient:
 
         server = self.mcp_registry.get_servers(server_name)
 
-        # Initialize to receive the tools
+        # Collect every page before passing the tool definitions to the agent.
         tools: list[Tool] = []
         try: 
             async with self._connect(server) as client:
@@ -74,6 +74,10 @@ class MCPClient:
         return Client(self.mcp_registry.get_servers(server_name).url)
 
 
+    """
+    Open an HTTP client and MCP session for one discovery or tool call.
+    Use the selected server's token when one is configured.
+    """
     @asynccontextmanager
     async def _connect(self, server: MCPExternalServer) -> AsyncGenerator[Client]:
 

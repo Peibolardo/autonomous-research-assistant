@@ -52,11 +52,11 @@ class ToolExecutor:
 
             start_time = perf_counter()
 
-            # Call the tool execution
+            # Measure the tool call before counting or truncating its output.
             execution_output = await tool.execute(arguments)
             execution_time: float | None = perf_counter() - start_time
 
-            # Check if there is only output or it returned metadata
+            # Keep internal metadata separate so only the text counts toward the output limit.
             if isinstance(execution_output, ToolExecutionOutput):
                 result = execution_output.output
                 metadata = execution_output.metadata
@@ -120,6 +120,7 @@ class ToolExecutor:
 
             if isinstance(content, str):
 
+                # Reserve tokens for the JSON wrapper before shortening its content.
                 parsed_result["content"] = ""
 
                 metadata_tokens = self.estimator.count_tokens(json.dumps(parsed_result, ensure_ascii=False))
@@ -142,6 +143,7 @@ class ToolExecutor:
                     if available_content_tokens == 0:
                         break
 
+                    # JSON escaping can increase the token count after serialization.
                     excess_tokens = output_tokens - max_tool_output_tokens
 
                     available_content_tokens = max(0, available_content_tokens - excess_tokens)

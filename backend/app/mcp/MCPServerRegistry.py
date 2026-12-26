@@ -24,6 +24,10 @@ List configured external MCP servers and resolve them by name.
 """
 class MCPServerRegistry:
 
+    """
+    Build the available server list from the defaults and configured tokens.
+    Skip servers that require a token when none is configured.
+    """
     def __init__(self, mcp_server_config: MCPServerConfig) -> None:
 
         self.servers: dict[str, MCPExternalServer] = {}
@@ -35,6 +39,7 @@ class MCPServerRegistry:
             if server.requires_auth and token is None:
                 continue
 
+            # Attach the token to this registry's copy of the server definition.
             self.servers[server_name] = server.model_copy(
                 update={"token": token}
             )

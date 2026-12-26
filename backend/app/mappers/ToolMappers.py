@@ -45,7 +45,8 @@ class ToolMappers:
     """
     Serialize a tool result into a function_call_output item. Reuse the call ID
     so the model can match the result to the original request. Include the
-    truncation flag so it can tell when tool output was shortened.
+    truncation flag so it can tell when tool output was shortened. Discovery
+    metadata stays in the agent so it can register the remote tools.
     """
     @staticmethod
     def map_tool_result(result: ToolResult) -> FunctionCallOutput:

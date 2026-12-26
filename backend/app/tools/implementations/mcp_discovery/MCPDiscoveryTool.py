@@ -59,8 +59,7 @@ class MCPDiscoveryTool(BaseTool[MCPDiscoveryParameters]):
             raise ToolExecutionError("Unable to discover tools from the MCP server.") from exc
 
     """
-    Include the configured servers in the definition shown to the model.
-    Override the method to give the description with the servers available
+    Add the available servers to the discovery tool description sent to the model.
     """
     def get_definition(self) -> FunctionToolParam:
         
