@@ -9,6 +9,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, Tool
 
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
+from app.infraestructure.CredentialEncryptionService import CredentialEncryptionService
 from app.mcp.client.MCPExternalServer import MCPExternalServer
 from app.mcp.client.MCPServerRegistry import MCPServerRegistry
 
@@ -18,12 +19,16 @@ Discover and call tools on external MCP servers configured in the registry.
 class MCPClient:
 
     """
-    Keep the registry used to resolve server names.
+    Keep the registry and the optional service used to decrypt server credentials.
     """
-    def __init__(self, mcp_registry: MCPServerRegistry) -> None:
+    def __init__(
+        self, mcp_registry: MCPServerRegistry,
+        credential_encryption_service: CredentialEncryptionService | None = None,
+    ) -> None:
 
         # Resolve outbound endpoints and tokens through the registry.
         self.mcp_registry = mcp_registry
+        self.credential_encryption_service = credential_encryption_service
 
     """
     Resolve the server by name and collect its tools across all response pages.
@@ -76,16 +81,25 @@ class MCPClient:
 
     """
     Open an HTTP client and MCP session for one discovery or tool call.
-    Use the selected server's token when one is configured.
+    Decrypt the selected server's token only when building its HTTP headers.
     """
     @asynccontextmanager
     async def _connect(self, server: MCPExternalServer) -> AsyncGenerator[Client]:
 
         headers: dict[str, str] = {}
 
-        if server.token is not None:
-            token = server.token.get_secret_value()
-            headers["Authorization"] = f"Bearer {token}"
+        if server.encrypted_token is not None:
+
+            if self.credential_encryption_service is None:
+                raise ToolExecutionError("MCP credential encryption is not configured.")
+
+            token = self.credential_encryption_service.decrypt(
+                server.encrypted_token.get_secret_value()
+            )
+
+            headers["Authorization"] = (
+                f"Bearer {token.get_secret_value()}"
+            )
 
         try:
             async with httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30.0, read=300.0)) as http_client:

@@ -15,14 +15,15 @@ from app.config.registry.ModelCapabilitiesRegistry import ModelCapabilitiesRegis
 from app.config.TavilySettings import TavilySettings
 from app.core.config import Settings
 from app.database.Database import Database
+from app.infraestructure.CredentialEncryptionService import CredentialEncryptionService
 from app.infraestructure.SessionOperationManager import SessionOperationManager
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mcp.client.MCPClient import MCPClient
-from app.mcp.client.MCPServerConfig import MCPServerConfig
 from app.mcp.client.MCPServerRegistry import MCPServerRegistry
 from app.mcp.server.MCPServer import create_mcp_server
 from app.mcp.server.MCPToolHandlers import MCPToolHandlers
+from app.repositories.MCPServerSettingsRepository import MCPServerSettingsRepository
 from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
 from app.tools.implementations.calculator.CalculatorTool import CalculatorTool
@@ -64,13 +65,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     tavily_settings = TavilySettings()  # type: ignore[call-arg]
     model_config = ModelConfig()
     agent_config = AgentConfig()
-    mcp_server_config = MCPServerConfig()
     settings = Settings()
 
     capabilities_registry = ModelCapabilitiesRegistry()
     capabilities_registry.validate_model_config(model_config)
 
     operation_manager = SessionOperationManager()
+
+    if settings.mcp_encryption_key is None:
+        raise RuntimeError(
+            "MCP_ENCRYPTION_KEY must be configured."
+        )
+
+    credential_encryption_service = CredentialEncryptionService(settings.mcp_encryption_key)
 
     if not settings.database_url:
         raise RuntimeError("DATABASE_URL must be configured before starting the application.")
@@ -90,8 +97,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         ):
 
             # Load the configured servers for outbound MCP discovery and calls.
-            mcp_server_registry = MCPServerRegistry(mcp_server_config)
-            mcp_client = MCPClient(mcp_server_registry)
+            # Apply persisted settings to the built-in server definitions.
+            async with database.session_factory() as db:
+
+                repository = MCPServerSettingsRepository(db)
+
+                server_settings = await repository.find_all()
+
+                mcp_server_registry = MCPServerRegistry(server_settings)
+
+            mcp_client = MCPClient(mcp_server_registry, credential_encryption_service)
             tool_registry = ToolRegistry()
 
             await register_tools(tool_registry, tavily_client, mcp_client)

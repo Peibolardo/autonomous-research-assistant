@@ -1,6 +1,8 @@
+from pydantic import SecretStr
+
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
 from app.mcp.client.MCPExternalServer import MCPExternalServer
-from app.mcp.client.MCPServerConfig import MCPServerConfig
+from app.models.MCPServerSettings import MCPServerSettings
 
 MCPSERVERS: dict[str, MCPExternalServer] = {
     "github": MCPExternalServer(
@@ -26,35 +28,58 @@ List configured external MCP servers and resolve them by name.
 class MCPServerRegistry:
 
     """
-    Build the available server list from the defaults and configured tokens.
-    Skip servers that require a token when none is configured.
+    Combine built-in server definitions with persisted enabled flags and encrypted tokens.
     """
-    def __init__(self, mcp_server_config: MCPServerConfig) -> None:
+    def __init__(self, server_settings: list[MCPServerSettings]) -> None:
 
         self.servers: dict[str, MCPExternalServer] = {}
 
+        # Get all the server registered settings
+        settings_registry = {
+            settings.server_name: settings
+            for settings in server_settings
+        }
+
         for server_name, server in MCPSERVERS.items():
 
-            token = mcp_server_config.tokens.get(server_name)
+            # Get the settings for the specific external server
+            settings = settings_registry.get(server_name)
 
-            if server.requires_auth and token is None:
-                continue
-
-            # Attach the token to this registry's copy of the server definition.
-            self.servers[server_name] = server.model_copy(
-                update={"token": token}
+            encrypted_token = (
+                SecretStr(settings.encrypted_token)
+                if settings is not None
+                and settings.encrypted_token is not None
+                else None
             )
 
+            enabled = (
+                settings.enabled
+                if settings is not None
+                else not server.requires_auth
+            )
+
+            self.servers[server_name] = server.model_copy(
+                update={
+                    "enabled": enabled,
+                    "encrypted_token": encrypted_token,
+                }
+            )
+
+    
     """
-    Return the configured server definitions for tool discovery.
+    List servers the agent can discover and call.
     """
     def get_mcp_registry_servers(self) -> list[MCPExternalServer]:
 
-        return list(self.servers.values())
+        return [
+            server
+            for server in self.servers.values()
+            if server.is_available
+        ]
 
 
     """
-    Return the definition for one server. Reject blank or unknown names.
+    Resolve an available server by name. Reject blank, unknown, and unavailable servers.
     """
     def get_servers(self, server_name:str) -> MCPExternalServer:
 
@@ -66,4 +91,43 @@ class MCPServerRegistry:
         if server_name not in self.servers:
             raise ToolExecutionError(f"No capabilities registered for server '{server_name}'")
 
-        return self.servers[server_name]
+        server = self.servers.get(server_name)
+
+        if server is None:
+            raise ToolExecutionError(
+                f"No capabilities registered for server '{server_name}'."
+            )
+
+        if not server.is_available:
+            raise ToolExecutionError(f"MCP server '{server_name}' is unavailable.")
+
+        return server
+
+    """
+    List every configured server, including unavailable servers.
+    """
+    def get_all_servers(self) -> list[MCPExternalServer]:
+
+        return list(self.servers.values())
+
+    def update_server(self, settings: MCPServerSettings) -> None:
+
+        server = self.servers.get(settings.server_name)
+
+        if server is None:
+            raise ToolExecutionError(
+                f"Unknown MCP server '{settings.server_name}'."
+            )
+
+        encrypted_token = (
+            SecretStr(settings.encrypted_token)
+            if settings.encrypted_token is not None
+            else None
+        )
+
+        self.servers[settings.server_name] = server.model_copy(
+            update={
+                "enabled": settings.enabled,
+                "encrypted_token": encrypted_token,
+            }
+        )
