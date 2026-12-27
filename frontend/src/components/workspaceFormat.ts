@@ -27,6 +27,15 @@ export function formatArtifactName(artifact: Artifact, index: number): string {
     return generatedName.test(artifact.filename) ? `Report ${index + 1}` : artifact.filename
 }
 
+/**
+ * Display known integrations with their brand names while preserving server identifiers.
+ */
+export function formatIntegrationName(name: string): string {
+    if (name === 'github') return 'GitHub'
+    if (name === 'ara') return 'ARA'
+    return name
+}
+
 export function formatLabel(value: string | null | undefined): string {
     if (!value) return ''
     const label = value.replaceAll('_', ' ')

@@ -27,6 +27,9 @@ export function useResearchWorkspace() {
     const loadingExecution = ref(false)
     const running = ref(false)
     const sessionError = ref('')
+    const sessionActionError = ref('')
+    const pendingSessionDeletes = ref(new Set<string>())
+    const deletedSessionIds = new Set<string>()
     const historyError = ref('')
     const runError = ref('')
     const artifactError = ref('')
@@ -38,6 +41,9 @@ export function useResearchWorkspace() {
         session => session.id === sessionStore.activeSessionId,
     ))
     const activeSessionId = computed(() => sessionStore.activeSessionId)
+    const activeSessionDeleting = computed(() => (
+        activeSessionId.value !== null && pendingSessionDeletes.value.has(activeSessionId.value)
+    ))
 
     // Evaluation steps supply only the breakdown. The backend already includes them in run totals.
     const evaluationMetrics = computed<EvaluationMetrics>(() => {
@@ -64,7 +70,9 @@ export function useResearchWorkspace() {
         sessionError.value = ''
 
         try {
-            sessions.value = await sessionStore.getSessions()
+            const loaded = await sessionStore.getSessions()
+            // A list request started before DELETE can still contain the deleted session.
+            sessions.value = loaded.filter(session => !deletedSessionIds.has(session.id))
         } catch (error) {
             sessionError.value = error instanceof Error ? error.message : String(error)
         } finally {
@@ -78,6 +86,27 @@ export function useResearchWorkspace() {
     async function renameSession(sessionId: string, update: SessionUpdate): Promise<void> {
         const updated = await sessionStore.updateSessionTitle(sessionId, update)
         sessions.value = sessions.value.map(session => session.id === updated.id ? updated : session)
+    }
+
+    /**
+     * Remove a session only after confirmation from the backend. A deletion
+     * queued behind research leaves that session's stream running to completion.
+     */
+    async function deleteSession(sessionId: string): Promise<void> {
+        if (pendingSessionDeletes.value.has(sessionId) || deletedSessionIds.has(sessionId)) return
+        pendingSessionDeletes.value.add(sessionId)
+        sessionActionError.value = ''
+
+        try {
+            await sessionStore.deleteSession(sessionId)
+            deletedSessionIds.add(sessionId)
+            sessions.value = sessions.value.filter(session => session.id !== sessionId)
+            if (sessionStore.activeSessionId === sessionId && !running.value) resetWorkspace()
+        } catch (error) {
+            sessionActionError.value = error instanceof Error ? error.message : 'The session could not be deleted.'
+        } finally {
+            pendingSessionDeletes.value.delete(sessionId)
+        }
     }
 
     /**
@@ -202,7 +231,8 @@ export function useResearchWorkspace() {
                 run.created_at = payload.timestamp
                 activeExecutionId.value = run.id
                 sessionStore.activeSessionId = payload.session_id
-                if (!sessions.value.some(session => session.id === payload.session_id)) {
+                if (!deletedSessionIds.has(payload.session_id)
+                    && !sessions.value.some(session => session.id === payload.session_id)) {
                     sessions.value.unshift({
                         id: payload.session_id,
                         title: run.request_message.slice(0, 255),
@@ -256,7 +286,7 @@ export function useResearchWorkspace() {
      */
     async function submitResearch(): Promise<void> {
         const message = draft.value.trim()
-        if (!message || running.value) return
+        if (!message || running.value || activeSessionDeleting.value) return
 
         executionRequest++
         loadingExecution.value = false
@@ -294,6 +324,8 @@ export function useResearchWorkspace() {
             controller = undefined
             await refreshRunHistory()
             running.value = false
+            const sessionId = sessionStore.activeSessionId
+            if (sessionId && deletedSessionIds.has(sessionId)) resetWorkspace()
         }
     }
 
@@ -303,12 +335,14 @@ export function useResearchWorkspace() {
     async function refreshRunHistory(): Promise<void> {
         const sessionId = sessionStore.activeSessionId
         const executionId = currentRun.value?.id
-        if (!sessionId || !executionId) return
+        if (!sessionId || !executionId || deletedSessionIds.has(sessionId)) return
 
         const refreshHistory = async (): Promise<void> => {
             try {
-                executions.value = await sessionStore.getSessionExecutions(sessionId)
+                const history = await sessionStore.getSessionExecutions(sessionId)
+                if (!deletedSessionIds.has(sessionId)) executions.value = history
             } catch {
+                if (deletedSessionIds.has(sessionId)) return
                 historyError.value = 'Execution history could not be refreshed.'
             }
         }
@@ -329,6 +363,7 @@ export function useResearchWorkspace() {
     return {
         activeSession,
         activeSessionId,
+        activeSessionDeleting,
         activeExecutionId,
         sessions,
         executions,
@@ -341,11 +376,14 @@ export function useResearchWorkspace() {
         loadingExecution,
         running,
         sessionError,
+        sessionActionError,
+        pendingSessionDeletes,
         historyError,
         runError,
         artifactError,
         loadSessions,
         renameSession,
+        deleteSession,
         selectSession,
         selectExecution,
         resetWorkspace,
