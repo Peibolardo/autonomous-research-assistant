@@ -1,3 +1,4 @@
+import asyncio
 from typing import Annotated, cast
 
 from fastapi import Depends, Request
@@ -7,11 +8,14 @@ from app.client.LLMClient import LLMClient
 from app.config.AgentConfig import AgentConfig
 from app.config.ModelConfig import ModelConfig
 from app.database.Database import Database
+from app.infraestructure.CredentialEncryptionService import CredentialEncryptionService
 from app.infraestructure.SessionOperationManager import SessionOperationManager
 from app.mcp.client.MCPClient import MCPClient
+from app.mcp.client.MCPServerRegistry import MCPServerRegistry
 from app.services.AgentExecutionService import AgentExecutionService
 from app.services.AgentService import AgentService
 from app.services.ArtifactService import ArtifactService
+from app.services.MCPManagementService import MCPManagementService
 from app.services.SessionService import SessionService
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
     DocumentGeneratorTool,
@@ -163,3 +167,36 @@ def get_agent_service(
         session_memory_service=session_memory_service,
         tool_registry=tool_registry
     )
+
+"""
+Retrieve the lifespan service used to encrypt and decrypt MCP credentials.
+"""
+def get_credential_encryption_service(request: Request) -> CredentialEncryptionService:
+    return cast(CredentialEncryptionService, request.app.state.credential_encryption_service)
+
+
+"""
+Retrieve the live MCP registry shared by outbound tools and management requests.
+"""
+def get_mcp_registry(request: Request) -> MCPServerRegistry:
+    return cast(MCPServerRegistry, request.app.state.mcp_registry)
+
+
+"""
+Retrieve the lock used to serialize MCP configuration changes.
+"""
+def get_mcp_update_lock(request: Request) -> asyncio.Lock:
+    return cast(asyncio.Lock, request.app.state.mcp_update_lock)
+
+
+"""
+Provide request-scoped MCP management using the shared application components.
+"""
+def get_mcp_management_service(
+    database: Annotated[Database, Depends(get_database)],
+    registry: Annotated[MCPServerRegistry, Depends(get_mcp_registry)],
+    client: Annotated[MCPClient, Depends(get_mcp_client)],
+    encryption: Annotated[CredentialEncryptionService, Depends(get_credential_encryption_service)],
+    update_lock: Annotated[asyncio.Lock, Depends(get_mcp_update_lock)],
+) -> MCPManagementService:
+    return MCPManagementService(database.session_factory, registry, client, encryption, update_lock)

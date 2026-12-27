@@ -12,3 +12,4 @@ class MCPServerDTO(BaseModel):
     enabled: bool
     requires_auth: bool
     has_credentials: bool
+    available: bool

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from unittest.mock import AsyncMock, MagicMock, Mock, call
 
 import pytest
@@ -177,6 +178,7 @@ def test_mcp_transport_failures_are_safe_and_release_the_http_client(
 @pytest.mark.parametrize("unexpected", [False, True])
 def test_mcp_nested_errors_translate_only_expected_failures(
     mcp_registry: MCPServerRegistry, monkeypatch: pytest.MonkeyPatch, unexpected: bool,
+    encryption: CredentialEncryptionService,
 ) -> None:
     failure = MCPError(INVALID_PARAMS, "remote MCP failure")
     nested: ExceptionGroup[Exception] = ExceptionGroup(
@@ -192,7 +194,7 @@ def test_mcp_nested_errors_translate_only_expected_failures(
     http.__aenter__.return_value = http
     monkeypatch.setattr("app.mcp.client.MCPClient.Client", Mock(return_value=sdk))
     monkeypatch.setattr("app.mcp.client.MCPClient.httpx2.AsyncClient", Mock(return_value=http))
-    client = MCPClient(mcp_registry)
+    client = MCPClient(mcp_registry, encryption)
 
     if unexpected:
         with pytest.raises(ExceptionGroup) as error:
@@ -206,3 +208,52 @@ def test_mcp_nested_errors_translate_only_expected_failures(
     assert sdk.call_tool.await_args_list == [call("test", {})]
     sdk.__aexit__.assert_awaited_once()
     http.__aexit__.assert_awaited_once()
+
+
+@pytest.mark.parametrize("operation", ["discover", "execute", "error", "invalid-ciphertext"])
+def test_authenticated_mcp_payloads_cannot_expose_credentials(
+    encryption: CredentialEncryptionService, monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture, operation: str,
+) -> None:
+    token = "fake-token-for-payload-tests"
+    ciphertext = encryption.encrypt(SecretStr(token))
+    registry = MCPServerRegistry([MCPServerSettings(
+        server_name="github", enabled=True,
+        encrypted_token="invalid-stored-value" if operation == "invalid-ciphertext" else ciphertext,
+    )])
+    client = MCPClient(registry, encryption)
+    sdk = MagicMock()
+    sdk.__aenter__.return_value = sdk
+    http_factory = Mock(return_value=MagicMock())
+    monkeypatch.setattr("app.mcp.client.MCPClient.Client", Mock(return_value=sdk))
+    monkeypatch.setattr("app.mcp.client.MCPClient.httpx2.AsyncClient", http_factory)
+
+    async def list_tools(**_kwargs: object) -> ListToolsResult:
+        logging.getLogger("mcp.client.streamable_http").warning("Provider payload: %s", token)
+        return ListToolsResult(tools=[Tool(
+            name="lookup", description=ciphertext, input_schema={"type": "object"},
+        )])
+
+    async def call_tool(*_args: object) -> CallToolResult:
+        return CallToolResult(
+            content=[TextContent(type="text", text=token)], is_error=operation == "error",
+        )
+
+    sdk.list_tools.side_effect = list_tools
+    sdk.call_tool.side_effect = call_tool
+    if operation == "error":
+        result = asyncio.run(client.call_tool("github", "lookup", {}))
+        assert result.is_error and result.content == []
+    else:
+        with pytest.raises(ToolExecutionError) as error:
+            if operation == "execute":
+                asyncio.run(client.call_tool("github", "lookup", {}))
+            else:
+                asyncio.run(client.list_tools("github"))
+        assert token not in str(error.value)
+        assert ciphertext not in str(error.value)
+
+    if operation == "invalid-ciphertext":
+        http_factory.assert_not_called()
+    assert token not in caplog.text
+    assert ciphertext not in caplog.text

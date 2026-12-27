@@ -11,6 +11,7 @@ from openai.types.responses import Response, ResponseFunctionToolCall
 from stream_support import done_payload
 
 from app.dto.tools.ToolCall import ToolCall
+from app.infraestructure.CredentialEncryptionService import CredentialEncryptionService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.ToolMappers import ToolMappers
 from app.mcp.client.MCPClient import MCPClient
@@ -28,7 +29,7 @@ SCHEMA = {"type": "object", "properties": {"id": {"type": "integer"}}}
 def test_mcp_discovery_metadata_is_private_and_registration_is_idempotent(
     tool_estimator: TokenEstimator, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client = MCPClient(MCPServerRegistry([]))
+    client = MCPClient(MCPServerRegistry([]), Mock(spec=CredentialEncryptionService))
     discovery = MCPDiscoveryTool(client)
     global_registry = ToolRegistry()
     global_registry.register_tool(discovery)

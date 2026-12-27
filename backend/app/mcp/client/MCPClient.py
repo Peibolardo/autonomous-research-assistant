@@ -7,7 +7,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, Tool
-
+from app.core.logging import mcp_credentials_in_use
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
 from app.infraestructure.CredentialEncryptionService import CredentialEncryptionService
 from app.mcp.client.MCPExternalServer import MCPExternalServer
@@ -19,11 +19,11 @@ Discover and call tools on external MCP servers configured in the registry.
 class MCPClient:
 
     """
-    Keep the registry and the optional service used to decrypt server credentials.
+    Keep the registry and shared service used to decrypt server credentials.
     """
     def __init__(
         self, mcp_registry: MCPServerRegistry,
-        credential_encryption_service: CredentialEncryptionService | None = None,
+        credential_encryption_service: CredentialEncryptionService,
     ) -> None:
 
         # Resolve outbound endpoints and tokens through the registry.
@@ -46,6 +46,7 @@ class MCPClient:
                 while True:
 
                     result = await client.list_tools(cursor=cursor)
+
                     tools.extend(result.tools)
                     cursor = result.next_cursor
 
@@ -54,8 +55,8 @@ class MCPClient:
 
             return tools
         
-        except (MCPError, httpx2.HTTPError, OSError) as exc:
-            raise ToolExecutionError("An error occurred while communicating with the MCP server.") from exc
+        except (MCPError, httpx2.HTTPError, OSError):
+            raise ToolExecutionError("An error occurred while communicating with the MCP server.") from None
 
     """
     Resolve the server by name and call the requested tool with its arguments.
@@ -66,17 +67,18 @@ class MCPClient:
 
         try: 
             async with self._connect(server) as client:
-                return await client.call_tool(tool_name, arguments)
+                result = await client.call_tool(tool_name, arguments)
+
+                if result.is_error:
+                    return CallToolResult(
+                        content=[],
+                        is_error=True,
+                    )
+
+            return result
             
-        except (MCPError, httpx2.HTTPError, OSError) as exc:
-                    raise ToolExecutionError("An error occurred while communicating with the MCP server.") from exc
-
-
-    """
-    Create an SDK client for a configured server without opening the connection.
-    """
-    def _create_client(self, server_name: str) -> Client:
-        return Client(self.mcp_registry.get_servers(server_name).url)
+        except (MCPError, httpx2.HTTPError, OSError):
+            raise ToolExecutionError("An error occurred while communicating with the MCP server.") from None
 
 
     """
@@ -84,31 +86,45 @@ class MCPClient:
     Decrypt the selected server's token only when building its HTTP headers.
     """
     @asynccontextmanager
-    async def _connect(self, server: MCPExternalServer) -> AsyncGenerator[Client]:
+    async def _connect(self, server: MCPExternalServer,) -> AsyncGenerator[Client]:
 
         headers: dict[str, str] = {}
 
         if server.encrypted_token is not None:
 
-            if self.credential_encryption_service is None:
-                raise ToolExecutionError("MCP credential encryption is not configured.")
+            token = self.credential_encryption_service.decrypt(server.encrypted_token.get_secret_value())
 
-            token = self.credential_encryption_service.decrypt(
-                server.encrypted_token.get_secret_value()
-            )
+            headers["Authorization"] = (f"Bearer {token.get_secret_value()}")
 
-            headers["Authorization"] = (
-                f"Bearer {token.get_secret_value()}"
-            )
+            if not token:
+                raise ToolExecutionError(
+                    "The stored MCP credential is empty."
+                )
+
+            headers["Authorization"] = f"Bearer {token}"
+
+        log_scope = mcp_credentials_in_use.set(
+            server.encrypted_token is not None
+        )
 
         try:
-            async with httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30.0, read=300.0)) as http_client:
+            async with httpx2.AsyncClient(
+                headers=headers,
+                timeout=httpx2.Timeout(30.0, read=300.0),
+            ) as http_client:
 
-                transport = streamable_http_client(server.url, http_client=http_client)
+                transport = streamable_http_client(
+                    server.url,
+                    http_client=http_client,
+                )
 
                 async with Client(transport) as client:
                     yield client
 
-        except* (MCPError, httpx2.HTTPError, OSError) as exc:
+        except* (MCPError, httpx2.HTTPError, OSError):
+            raise ToolExecutionError(
+                f"Unable to communicate with MCP server '{server.name}'."
+            ) from None
 
-            raise ToolExecutionError(f"Unable to communicate with MCP server '{server.name}'.") from exc
+        finally:
+            mcp_credentials_in_use.reset(log_scope)

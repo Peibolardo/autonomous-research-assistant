@@ -1,5 +1,4 @@
 import asyncio
-import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -37,16 +36,6 @@ from app.services.AgentService import AgentService
 from app.services.ArtifactService import ArtifactService
 from app.services.SessionService import SessionService
 from app.tools.ToolRegistry import ToolRegistry
-
-
-@pytest.fixture
-def postgres_url() -> str:
-    url = os.environ.get("ARA_TEST_DATABASE_URL")
-    if url is None:
-        pytest.skip(
-            "Set ARA_TEST_DATABASE_URL to run against a dedicated PostgreSQL test database."
-        )
-    return url
 
 
 @asynccontextmanager

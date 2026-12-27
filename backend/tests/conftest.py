@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,6 +26,16 @@ from app.services.ArtifactService import ArtifactService
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
     DocumentGeneratorTool,
 )
+
+
+@pytest.fixture
+def postgres_url() -> str:
+    url = os.environ.get("ARA_TEST_DATABASE_URL")
+    if url is None:
+        pytest.skip(
+            "Set ARA_TEST_DATABASE_URL to run against a dedicated PostgreSQL test database."
+        )
+    return url
 
 
 @pytest.fixture
@@ -91,7 +102,7 @@ def agent_client(
     mcp_settings = Mock()
     mcp_settings.all.return_value = []
     mcp_settings_db.scalars.return_value = mcp_settings
-    database.session_factory.return_value.__aenter__.return_value = mcp_settings_db
+    database.session_factory.begin.return_value.__aenter__.return_value = mcp_settings_db
     # Exercise the real SSE orchestration while keeping persistence outside these agent tests.
     session_service = SimpleNamespace(
         get_session=AsyncMock(side_effect=lambda session_id: SimpleNamespace(id=session_id, summary=None)),

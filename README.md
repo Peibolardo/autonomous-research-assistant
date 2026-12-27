@@ -223,17 +223,23 @@ POSTGRES_DB=ara
 POSTGRES_USER=ara
 POSTGRES_PASSWORD=your-local-password
 DATABASE_URL=postgresql+asyncpg://ara:your-local-password@127.0.0.1:5434/ara
-MCP_TOKENS__GITHUB=your-github-authentication-token
+MCP_ENCRYPTION_KEY=replace-with-your-generated-fernet-key
 ```
 
 Pydantic Settings also accepts optional environment overrides such as `APP_NAME`, `APP_VERSION`, `LOG_LEVEL`, `OPENAI_MODEL`, `SYSTEM_PROMPT`, `MAX_OUTPUT_TOKENS`, and `REASONING_EFFORT`.
+
+Generate the MCP encryption key once from `backend/` and put it in your local `.env`. Keep that key across restarts so ARA can read existing credentials. Keep the key and tokens out of Git. [Fernet key documentation](https://cryptography.io/en/latest/fernet/#cryptography.fernet.Fernet.generate_key)
+
+```bash
+uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
 
 ### Running the Application
 
 From `backend/`, start PostgreSQL with the bundled Compose file, apply the migrations, and launch the FastAPI server.
 
 ```bash
-docker compose --env-file .env -f ../docker-compose.yml up -d
+docker compose --env-file .env -f ../docker-compose.yml up -d postgres
 uv run alembic upgrade head
 uv run python -m uvicorn app.main:app --reload --reload-dir app
 ```

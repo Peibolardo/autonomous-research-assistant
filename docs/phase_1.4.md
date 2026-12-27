@@ -128,7 +128,7 @@ Dynamic discovery is not semantic tool search: the implementation loads all page
 ```text
                  FastAPI lifespan
                  ├─ shared OpenAI and Tavily clients
-                 ├─ MCPServerConfig → MCPServerRegistry → MCPClient
+                 ├─ Persisted MCP settings → MCPServerRegistry → MCPClient
                  ├─ global ToolRegistry (four native tools + discovery)
                  ├─ shared ToolExecutor
                  │
@@ -147,12 +147,12 @@ Dynamic discovery is not semantic tool search: the implementation loads all page
 
 | Component | Responsibility |
 | --- | --- |
-| [create_mcp_server](../backend/app/mcp/MCPServer.py) | Build the SDK server and bind list/call callbacks. |
-| [MCPToolHandlers](../backend/app/mcp/MCPToolHandlers.py) | Translate inbound MCP tool requests to ARA's existing executor and map outcomes back to MCP. |
-| [MCPExternalServer](../backend/app/mcp/MCPExternalServer.py) | Describe a configured endpoint, purpose, authentication requirement and optional token. |
-| [MCPServerConfig](../backend/app/mcp/MCPServerConfig.py) | Load application-scoped MCP credentials. |
-| [MCPServerRegistry](../backend/app/mcp/MCPServerRegistry.py) | Select available configured servers and resolve normalized server names. |
-| [MCPClient](../backend/app/mcp/MCPClient.py) | Discover paginated tools and execute remote calls through owned HTTP/session contexts. |
+| [create_mcp_server](../backend/app/mcp/server/MCPServer.py) | Build the SDK server and bind list/call callbacks. |
+| [MCPToolHandlers](../backend/app/mcp/server/MCPToolHandlers.py) | Translate inbound MCP tool requests to ARA's existing executor and map outcomes back to MCP. |
+| [MCPExternalServer](../backend/app/mcp/client/MCPExternalServer.py) | Describe a configured endpoint, purpose, authentication requirement and optional token. |
+| [MCPServerSettings](../backend/app/models/MCPServerSettings.py) | Store enabled flags and encrypted credentials. |
+| [MCPServerRegistry](../backend/app/mcp/client/MCPServerRegistry.py) | Select available configured servers and resolve normalized server names. |
+| [MCPClient](../backend/app/mcp/client/MCPClient.py) | Discover paginated tools and execute remote calls through owned HTTP/session contexts. |
 | [MCPDiscoveryTool](../backend/app/tools/implementations/mcp_discovery/MCPDiscoveryTool.py) | Expose server discovery as a permanent native agent tool. |
 | [MCPTool](../backend/app/tools/implementations/mcp_tool/MCPTool.py) | Adapt an externally discovered tool to the internal BaseTool interface. |
 | [ToolExecutionOutput](../backend/app/tools/ToolExecutionOutput.py) | Separate returned text from optional internal metadata. |
@@ -257,17 +257,11 @@ The current server catalog is declared in code in MCPServerRegistry.py:
 
 The ARA entry serves as a useful self-integration path: the research agent can discover and call its own MCP-exposed tools through HTTP. The registry description mentions calculator tools, although the actual inbound list exposes all four native tools.
 
-MCPExternalServer is a Pydantic BaseModel with `name`, `description`, `url`, `requires_auth` and an optional `SecretStr` token. MCPServerConfig uses BaseSettings with the MCP prefix and a double-underscore nested delimiter:
-
-```dotenv
-MCP_TOKENS__GITHUB=<your-own-token>
-```
-
-The constructor loads a copy of each configured server definition with its associated token. A server requiring authentication is omitted if no token is configured. Empty environment values are ignored by settings. Unknown or blank server names are rejected as ToolExecutionError; valid lookups are stripped and lowercased.
+The current productization implementation loads enabled flags and encrypted credentials from PostgreSQL. The runtime catalog retains every predefined server and advertises only enabled integrations that have any required credential. Server names are trimmed and lowercased before lookup. For local key setup and credential management, see the [README](../README.md#mcp-integration-management).
 
 The presence of a credential indicates that a configured server can be advertised, not that authentication has succeeded. An invalid, expired or insufficiently authorized token may still fail at the remote endpoint.
 
-When connecting, the client extracts the SecretStr value only to construct the Authorization header. Tokens are not included in the discovery description or the model-facing result. The SDK and remote server handle the actual request. No token exchange, OAuth authorization flow, refresh mechanism, interactive consent or per-user credential store is implemented.
+The client decrypts the credential for the lifetime of an authenticated connection. It sends the token in the Authorization header and rejects responses that echo the active credential. The SDK and remote server handle the actual request. No token exchange, OAuth authorization flow, refresh mechanism, interactive consent or per-user credential store is implemented.
 
 The inbound MCP mount does not add its own authentication check. Do not equate outbound Bearer authentication with securing inbound tool exposure; they are independent concerns.
 
@@ -842,7 +836,7 @@ The branch also contains small non-functional edits to document-generator format
 | MCP dependency | `mcp>=2.4,<3` | SDK compatibility range in pyproject.toml |
 | MCP server name/version | autonomous-research-assistant / 0.1.0 | Inbound SDK identification |
 | Inbound MCP route | `/mcp/` | Streamable HTTP endpoint |
-| `MCP_TOKENS__GITHUB` | Optional secret; no default token | Enables configured GitHub endpoint |
+| `MCP_ENCRYPTION_KEY` | Required local Fernet key | Protects persisted MCP credentials. Configure the GitHub token through the management API. |
 | Environment prefix/delimiter | MCP_ / __ | Nested token settings |
 | Outbound HTTP timeout | 30 s; read timeout 300 s | Per-operation transport settings |
 | Inbound tool output cap | 4,000 tokens | Fixed handler limit |

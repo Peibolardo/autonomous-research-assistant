@@ -83,25 +83,21 @@ class MCPServerRegistry:
     """
     def get_servers(self, server_name:str) -> MCPExternalServer:
 
-        server_name = server_name.strip().lower()
-
-        if not server_name or not server_name.strip():
-            raise ToolExecutionError("The configured server name cannot be blank")
-
-        if server_name not in self.servers:
-            raise ToolExecutionError(f"No capabilities registered for server '{server_name}'")
-
-        server = self.servers.get(server_name)
+        server = self.find_server(server_name)
 
         if server is None:
-            raise ToolExecutionError(
-                f"No capabilities registered for server '{server_name}'."
-            )
+            raise ToolExecutionError("Unknown MCP server.")
 
         if not server.is_available:
             raise ToolExecutionError(f"MCP server '{server_name}' is unavailable.")
 
         return server
+
+    """
+    Look up a catalog entry for management, including unavailable integrations.
+    """
+    def find_server(self, server_name: str) -> MCPExternalServer | None:
+        return self.servers.get(server_name.strip().lower())
 
     """
     List every configured server, including unavailable servers.
@@ -110,6 +106,9 @@ class MCPServerRegistry:
 
         return list(self.servers.values())
 
+    """
+    Publish a committed settings row while keeping its token encrypted.
+    """
     def update_server(self, settings: MCPServerSettings) -> None:
 
         server = self.servers.get(settings.server_name)

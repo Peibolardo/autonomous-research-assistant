@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -20,7 +21,7 @@ from app.infraestructure.SessionOperationManager import SessionOperationManager
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mcp.client.MCPClient import MCPClient
-from app.mcp.client.MCPServerRegistry import MCPServerRegistry
+from app.mcp.client.MCPServerRegistry import MCPSERVERS, MCPServerRegistry
 from app.mcp.server.MCPServer import create_mcp_server
 from app.mcp.server.MCPToolHandlers import MCPToolHandlers
 from app.repositories.MCPServerSettingsRepository import MCPServerSettingsRepository
@@ -45,7 +46,8 @@ Initialize PostgreSQL, the OpenAI and Tavily clients, and the MCP integration at
 Verify the database connection before opening the SDK clients. Use OpenAIClient
 for LLM requests and share AsyncTavilyClient between web search and web fetch.
 
-Load the registry and client for outbound MCP calls. Start the ARA MCP server
+Load persisted MCP settings, the registry, and the shared credential service
+for outbound MCP calls. Start the ARA MCP server
 on /mcp for inbound calls using the shared tool registry and executor.
 
 Use the configured model tokenizer to cap output from the shared executor.
@@ -98,13 +100,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
             # Load the configured servers for outbound MCP discovery and calls.
             # Apply persisted settings to the built-in server definitions.
-            async with database.session_factory() as db:
+            async with database.session_factory.begin() as db:
 
                 repository = MCPServerSettingsRepository(db)
 
+                await repository.initialize_defaults({
+                    name: not server.requires_auth for name, server in MCPSERVERS.items()
+                })
                 server_settings = await repository.find_all()
 
-                mcp_server_registry = MCPServerRegistry(server_settings)
+            mcp_server_registry = MCPServerRegistry(server_settings)
 
             mcp_client = MCPClient(mcp_server_registry, credential_encryption_service)
             tool_registry = ToolRegistry()
@@ -130,6 +135,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             app.state.database = database
             app.state.mcp_registry = mcp_server_registry
             app.state.mcp_client = mcp_client
+            app.state.credential_encryption_service = credential_encryption_service
+            app.state.mcp_update_lock = asyncio.Lock()
             app.state.session_operation_manager = operation_manager
 
             logger.info("OpenAI client initialized with model %s", model_config.model)
