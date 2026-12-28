@@ -1,0 +1,47 @@
+# Use a minimal Linux image with Python 3.13.
+FROM python:3.13-slim
+
+# Copy the uv and uvx executables from an existing image.
+COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /uvx /bin/
+
+# Create a working directory for the application.
+WORKDIR /workspace/backend
+
+# Configure the virtual environment location.
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+
+# Prioritize executables from the virtual environment.
+ENV PATH="/opt/venv/bin:$PATH"
+
+# Output Python logs without buffering.
+ENV PYTHONUNBUFFERED=1
+
+# Copy dependency files first to benefit from Docker build caching.
+COPY pyproject.toml uv.lock ./
+
+# Install locked production dependencies.
+RUN uv sync --locked --no-install-project --no-dev
+
+# Package the application source code.
+COPY app ./app
+
+# Include database migrations and Alembic configuration.
+COPY alembic ./alembic
+COPY alembic.ini ./
+
+# Create a non-root system user to run the application.
+RUN groupadd --system ara \
+    && useradd --system --gid ara ara
+
+# Grant write permissions to the artifact storage directory.
+RUN mkdir -p app/storage \
+    && chown ara:ara app/storage
+
+# Run the application with limited privileges.
+USER ara
+
+# Document the application's listening port.
+EXPOSE 8000
+
+# Start the FastAPI application without hot reload.
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

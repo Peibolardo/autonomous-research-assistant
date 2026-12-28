@@ -1,0 +1,15 @@
+services:
+
+  postgre:
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+
+    container_name: ara-backend
+    working_dir: /workspace/backend
+
+    env_file:
+      - ./backend/.env
+  frontend:
