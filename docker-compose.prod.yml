@@ -1,15 +1,80 @@
 services:
 
-  postgre:
+  postgres:
+    image: postgres:17
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    restart: unless-stopped
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   backend:
+    image: ara-backend:0.1.0
+
     build:
       context: ./backend
       dockerfile: Dockerfile.prod
 
-    container_name: ara-backend
-    working_dir: /workspace/backend
-
     env_file:
       - ./backend/.env
+
+    environment:
+      DATABASE_URL: ${DATABASE_URL_DOCKER}
+
+    volumes:
+      - artifact_data:/workspace/backend/app/storage
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
+
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   frontend:
+    image: ara-frontend:0.1.0
+
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+
+    ports:
+      - "127.0.0.1:8080:80"
+
+    depends_on:
+      backend:
+        condition: service_healthy
+    
+  migrations:
+    image: ara-backend:0.1.0
+
+    environment:
+      DATABASE_URL: ${DATABASE_URL_DOCKER}
+
+    command: ["alembic", "upgrade", "head"]
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  artifact_data:

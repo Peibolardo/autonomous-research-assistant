@@ -65,3 +65,11 @@ async def handle_request_validation_exception(request: Request, exc: RequestVali
 
 
 logger.info("Application initialized")
+
+"""
+Endpoint to check the application is up
+User for docker deployment
+"""
+@app.get("/health")
+async def health_check() -> dict[str, str]:
+    return {"status": "ok"}
