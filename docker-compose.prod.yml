@@ -1,3 +1,12 @@
+name: ara-prod
+
+x-backend-image: &backend-image
+  image: ara-backend:0.1.0
+
+  build:
+    context: ./backend
+    dockerfile: Dockerfile.prod
+
 services:
 
   postgres:
@@ -20,18 +29,12 @@ services:
       retries: 5
       start_period: 10s
 
-  backend:
-    image: ara-backend:0.1.0
 
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.prod
+  backend:
+    <<: *backend-image
 
     env_file:
-      - ./backend/.env
-
-    environment:
-      DATABASE_URL: ${DATABASE_URL_DOCKER}
+      - ./.env
 
     volumes:
       - artifact_data:/workspace/backend/app/storage
@@ -64,10 +67,10 @@ services:
         condition: service_healthy
     
   migrations:
-    image: ara-backend:0.1.0
+    <<: *backend-image
 
     environment:
-      DATABASE_URL: ${DATABASE_URL_DOCKER}
+      DATABASE_URL: ${DATABASE_URL}
 
     command: ["alembic", "upgrade", "head"]
 

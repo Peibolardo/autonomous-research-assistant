@@ -1,0 +1,30 @@
+# ARA — Application startup
+
+# Prerequisites:
+# Docker installed and running, with Docker Compose available.
+
+# Before starting the application, create the root .env
+# based on .env.example and configure the required credentials.
+
+# 1. Validate the Docker Compose configuration.
+docker compose -f docker-compose.prod.yml config --quiet
+
+# 2. Build the images and start the application.
+docker compose -f docker-compose.prod.yml up -d --build
+
+# 3. Verify the status of the services.
+docker compose -f docker-compose.prod.yml ps -a
+
+# Access ARA at http://localhost:8080
+
+# Additional commands:
+
+# Stop application preserving data
+docker compose -f docker-compose.prod.yml down
+
+# Inspect application logs
+docker compose -f docker-compose.prod.yml logs -f
+
+# Deploy latest app source
+git pull
+docker compose -f docker-compose.prod.yml up -d --build
