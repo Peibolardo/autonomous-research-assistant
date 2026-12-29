@@ -119,3 +119,37 @@ class AgentExecutionPolicy:
     def get_available_iteration_tool_calls(self, state: ExecutionState,) -> int:
 
         return min(self.config.max_tool_calls_per_iteration, self.get_remaining_tool_calls(state))
+
+    """
+    Distribute the batch output budget according to actual tool
+    result sizes, reallocating unused capacity to larger results.
+    """
+    def allocate_tool_output_budget(self, output_sizes: dict[str, int],) -> dict[str, int]:
+
+        remaining_budget = self.config.max_tool_batch_output_tokens
+        remaining_tools = len(output_sizes)
+
+        allocations: dict[str, int] = {}
+
+        # Allocate smaller outputs first to redistribute unused capacity.
+        ordered_outputs = sorted(
+            output_sizes.items(),
+            key=lambda item: item[1],
+        )
+
+        for call_id, output_tokens in ordered_outputs:
+
+            available_tokens = remaining_budget // remaining_tools
+
+            allocated_tokens = min(
+                output_tokens,
+                available_tokens,
+                self.config.max_tool_output_tokens,
+            )
+
+            allocations[call_id] = allocated_tokens
+
+            remaining_budget -= allocated_tokens
+            remaining_tools -= 1
+
+        return allocations
