@@ -21,22 +21,9 @@ The Autonomous Research Assistant currently implements a stateful,single-agent r
 - MCP server exposing selected internal tools through a standardized protocol.
 - MCP client supporting authenticated external tool discovery and remote execution.
 - Dynamic tool discovery and execution-scoped tool registries, enabling the agent to extend its capabilities at runtime.
-  
-## 🎯 Project objectives
-
-As it evolves, the assistant is planned to:
-
-- Accept research questions and produce structured, evidence-oriented reports.
-- Search the web and retrieve relevant page content.
-- Use tools through validated, controlled tool calls.
-- Calculate values when a research task needs quantitative reasoning.
-- Generate a final research document.
-- Progress from a single agent loop to stateful workflows and specialized collaborating agents.
-- Preserve execution and research data in PostgreSQL as persistence is introduced.
-- Expose its capabilities through a FastAPI API with interactive Swagger documentation.
-- Provide an interactive research interface through Vue.
-- Expose internal tools and consume external capabilities through the Model Context Protocol (MCP).
-- Automated artifact evaluation and feedback-driven refinement
+- Session renaming and cascading deletion, with per-session coordination between research and session changes.
+- In-workspace MCP management with encrypted credentials, availability controls, connection testing, and tool inspection.
+- Local Docker deployment with Nginx, automatic database migrations, and persistent storage.
 
 ## 🗺️ Learning and portfolio goals
 
@@ -73,6 +60,10 @@ The project is organized into three levels and ten main phases, with supplementa
 
 **Outcome:** An independent, stateful and observable research agent that can select tools, manage execution reliably, evaluate and refine its generated artifacts, and expose and consume tools through the Model Context Protocol (MCP).
 
+### Productization I
+
+This milestone prepares the Level 1 agent for local use and portfolio demos. It adds session management and concurrency protection, MCP settings and credential persistence, research workspace improvements, and a Docker deployment with automated migrations. Backend and frontend validation run in separate CI jobs.
+
 ### Level 2 — Advanced Agent
 
 **Goal:** Add explicit workflow control for longer, more complex research tasks. **LangGraph is introduced at this level**, after the fundamentals have been implemented and understood.
@@ -97,62 +88,92 @@ The project is organized into three levels and ten main phases, with supplementa
 
 **Outcome:** A multi-agent research system that delegates focused work and consolidates the results into one report.
 
-## 🧰 Initial tools
-
-The first tool set is intentionally small and varied:
-
-- **Web Search** — discover potentially relevant sources.
-- **Web Fetch** — retrieve content from selected pages.
-- **Calculator** — perform explicit mathematical calculations.
-- **Document Generation** — turn research findings into a structured report.
-- **MCP Discovery** — discover tools from configured external MCP servers and dynamically register them for the current agent execution.
-
-### External MCP tools
-
-The agent can discover and execute tools provided by configured external MCP servers at runtime.
-Discovered tools are registered within the current execution and use the same validation, execution, error-handling, and token-management infrastructure as native tools.
-
-External interoperability has been validated against GitHub's official
-MCP server and ARA's own MCP server.
-
-Web Search and Web Fetch share a Tavily client. Calculator evaluates bounded arithmetic locally. Document Generation saves UTF-8 Markdown under `backend/app/storage/` and returns file metadata. That directory is ignored by Git.
 
 ## 🏗️ Architecture
 
-The application follows a **Python modular monolith architecture**: one backend application, one repository, and clearly separated internal responsibilities. The project will not start as a collection of microservices.
+The application follows a **Python modular monolith architecture**: one backend application with clearly separated internal responsibilities, a Vue-based frontend, and PostgreSQL persistence.
 
-The planned conceptual boundaries are:
+### System architecture
 
-- **API:** FastAPI endpoints, request and response models, and Swagger documentation.
-- **Application:** use cases and coordination of research runs.
-- **LLM Integration:** model communication, centralized configuration and capability management.
-- **Agents and orchestration:** agent loops, state, and later LangGraph workflows.
-- **Tools:** tool definitions, registry, validation, execution, and results.
-- **MCP Integration:** standardized tool exposure, external tool discovery, client-server communication, and integration with the existing tool execution infrastructure.
-- **Infrastructure:** OpenAI API integration, PostgreSQL persistence, and external web access.
-- **Presentation:** Vue-based research workspace and Swagger API documentation.
-- **Evaluation:** Structured artifact assessment, evidence selection, corrective feedback, and quality-based termination.
-- **Observability:** Real-time execution events, operation metrics, evaluation results, and persisted execution history.
-- **Context Management:** Token estimation, execution budgets, context compression, session memory, and tool output protection.
+The application is organized around the following architectural boundaries:
 
-These are design boundaries that will evolve progressively as the project introduces new capabilities, rather than a fixed folder structure or an implementation commitment for every component from the beginning.
+- **API:** FastAPI endpoints, request and response models, SSE streaming, and Swagger documentation.
+- **Application:** Research execution coordination, session management, and application services.
+- **LLM Integration:** Model communication, configuration, and capability management.
+- **Agents and Orchestration:** Autonomous agent execution, research state, and future LangGraph workflows.
+- **Tools:** Tool definitions, registration, validation, execution, and result processing.
+- **MCP Integration:** Standardized tool exposure, external discovery, and remote execution.
+- **Infrastructure:** Database access, external providers, credential encryption, and artifact storage.
+- **Presentation:** Vue-based research workspace and integration management.
+
+These boundaries evolve progressively as new capabilities are introduced, without prematurely adopting a distributed microservices architecture.
+
+### Agent execution and context management
+
+The agent operates through an iterative cycle of LLM invocations, tool execution, observation processing, and completion decisions.
+
+Its execution infrastructure supports:
+
+- Concurrent tool execution and repetition protection.
+- Token budgeting, dynamic context compression, and output truncation.
+- Execution limits, timeouts, and termination policies.
+- Structured artifact evaluation and feedback-driven self-correction.
+- Real-time execution events through Server-Sent Events (SSE).
+- Token consumption, execution metrics, and operation history.
+
+Agent orchestration remains separated from tool execution, persistence, and provider communication.
+
+### Native tools
+
+The application provides a focused set of built-in tools:
+
+| Tool | Responsibility |
+| --- | --- |
+| **Web Search** | Discover potentially relevant sources through Tavily. |
+| **Web Fetch** | Retrieve content from selected web pages. |
+| **Calculator** | Perform bounded arithmetic calculations locally. |
+| **Document Generation** | Generate and store structured Markdown research reports. |
+| **MCP Discovery** | Discover and register external tools during agent execution. |
+
+Native and external tools share the same internal tool contract, validation, execution, error-handling, metrics, and token-management infrastructure.
+
+### MCP interoperability and dynamic tool discovery
+
+The application implements both an MCP server and an MCP client using the official MCP Python SDK and Streamable HTTP transport.
+
+- **MCP Server:** Exposes selected internal tools by reusing the existing tool registry and execution infrastructure.
+- **MCP Client:** Supports authenticated remote connections, tool discovery, and external tool execution.
+- **Dynamic Tool Discovery:** Adapts remote tools to the internal tool contract and registers them within an execution-scoped registry.
+- **Integration Management:** Supports server enablement, encrypted credential persistence, credential replacement, connectivity testing, and tool inspection.
+
+External interoperability has been validated against GitHub's official MCP server and ARA's own MCP server.
+
+This approach extends the agent's capabilities without introducing provider-specific execution logic into the agent itself.
 
 ### Centralized model and capability configuration
 
-Model selection, supported capabilities, and model parameters will be configured centrally. Agent and application logic should request the capabilities they need without embedding model-specific assumptions throughout the code. This keeps model configuration separate from agent behavior and makes capability mismatches easier to handle deliberately.
+Model selection, supported capabilities, and model parameters are managed centrally.
 
-### Tool interoperability through MCP
+Agent and application logic request the capabilities they need without embedding model-specific assumptions throughout the code. This keeps model configuration separate from agent behavior and allows capability mismatches to be validated explicitly.
 
-The application implements both an MCP server and an MCP client usingthe official MCP Python SDK and Streamable HTTP transport.
+### Persistence and session memory
 
-The MCP server exposes selected internal tools by reusing the existingtool registry, parameter validation, and execution infrastructure.
+PostgreSQL, SQLAlchemy, and Alembic provide persistent storage and database schema management for:
 
-The MCP client supports dynamic tool discovery, authenticated remote connections, and external tool execution. Discovered tools are adapted to the application's internal tool contract and registered within an execution-scoped registry.
+- Research sessions.
+- Agent executions and execution steps.
+- Artifact metadata.
+- Session summaries.
+- MCP server settings and encrypted credentials.
 
-Native and remote tools share the same execution infrastructure, including error handling, execution metrics, output normalization,and token management.
+Generated Markdown artifacts are stored separately from their database metadata.
 
-This approach preserves the modular monolith architecture while
-enabling interoperability with external AI applications and services.
+Completed and partial executions schedule background updates of the session's research summary, allowing subsequent investigations to reuse previous research context.
+
+A shared session operation manager coordinates research execution, summary updates, and session mutations to prevent conflicting operations within the same application process.
+
+Session coordination is currently process-local; distributed locking and multi-worker coordination remain future considerations.
+
 
 ## 🛠️ Technology Stack
 
@@ -169,7 +190,7 @@ enabling interoperability with external AI applications and services.
 | **Tavily** | — | Web search and page extraction |
 | **MCP Python SDK** | 2.4.x | MCP server and client development, standardized tool discovery and execution, introduced in Phase 1.4 |
 | **LangGraph** | Planned | Advanced workflow orchestration, introduced at Level 2 |
-| **PostgreSQL** | 16 |	Research session, execution step and artifact metadata persistence |
+| **PostgreSQL** | 17 |	Research session, execution step and artifact metadata persistence |
 | **SQLAlchemy** | 2.x | Asynchronous ORM and database access |
 | **Alembic** | - | Database schema migrations |
 | **pytest** | 9.2.0 | Automated testing |
@@ -187,95 +208,28 @@ Technologies marked as planned will be introduced progressively throughout the d
 
 ## 🚀 Getting Started
 
-### Prerequisites
+### Docker deployment (recommended)
 
-- Python 3.13
-- uv
-- Git
-- PostgreSQL 17 (Docker Compose for the bundled setup)
+Requirements:
+- Docker and Docker Compose.
+- OpenAI and Tavily API keys.
 
-### Installation
-
-Clone the repository:
-
-```bash
-git clone https://github.com/Peibolardo/autonomous-research-assistant.git
-cd autonomous-research-assistant
-```
-
-`backend/` is the Python project root. Install its dependencies there.
+1. Clone the repository.
+2. Copy `.env.example` to `.env` and configure the required variables.
+3. Generate and configure the MCP encryption key.
+4. Execute:
 
 ```bash
-cd backend
-uv sync --locked
+docker compose -f docker-compose.prod.yml config --quiet
+docker compose -f docker-compose.prod.yml up -d --build
 ```
 
-uv automatically manages the project's isolated virtual environment (`.venv`) and installs the dependencies defined in `uv.lock`.
+Access the application at http://localhost:8080.
 
-### Environment Configuration
+For additional startup commands, see the
+[Application Initializer](application%20initializer).
 
-Create `backend/.env` with both provider keys and the database connection settings.
-
-```dotenv
-OPENAI_API_KEY=your-openai-api-key
-TAVILY_API_KEY=your-tavily-api-key
-POSTGRES_DB=ara
-POSTGRES_USER=ara
-POSTGRES_PASSWORD=your-local-password
-DATABASE_URL=postgresql+asyncpg://ara:your-local-password@127.0.0.1:5434/ara
-MCP_ENCRYPTION_KEY=replace-with-your-generated-fernet-key
-```
-
-Pydantic Settings also accepts optional environment overrides such as `APP_NAME`, `APP_VERSION`, `LOG_LEVEL`, `OPENAI_MODEL`, `SYSTEM_PROMPT`, `MAX_OUTPUT_TOKENS`, and `REASONING_EFFORT`.
-
-Generate the MCP encryption key once from `backend/` and put it in your local `.env`. Keep that key across restarts so ARA can read existing credentials. Keep the key and tokens out of Git. [Fernet key documentation](https://cryptography.io/en/latest/fernet/#cryptography.fernet.Fernet.generate_key)
-
-```bash
-uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-```
-
-### Running the Application
-
-From `backend/`, start PostgreSQL with the bundled Compose file, apply the migrations, and launch the FastAPI server.
-
-```bash
-docker compose --env-file .env -f ../docker-compose.yml up -d postgres
-uv run alembic upgrade head
-uv run python -m uvicorn app.main:app --reload --reload-dir app
-```
-
-The application is available at `http://localhost:8000`.
-
-| Resource | URL |
-| --- | --- |
-| Swagger UI | http://localhost:8000/docs |
-| ReDoc | http://localhost:8000/redoc |
-| Run the agent | `POST http://localhost:8000/agent/run` |
-
-The `--reload` option enables automatic application reloading during development.
-
-### Research workspace
-
-Run the Vue frontend in a second terminal from the repository root. You need Node.js 20.19+ or 22.12+ and pnpm.
-
-```bash
-cd frontend
-pnpm install --frozen-lockfile
-pnpm dev
-```
-
-Open `http://localhost:5173`. Type a request to start a session, or select a saved session to view its previous executions and reports. The first request creates the session. The execution timeline shows tool status, timing, and errors from the API. Completed runs expose their Markdown reports and downloads in the right panel.
-
-Vite forwards `/api` requests to FastAPI at `http://127.0.0.1:8000`. Copy `frontend/.env.example` to `frontend/.env` to change `ARA_BACKEND_TARGET` for local development and preview. `VITE_BACKEND_URL` controls the browser-facing API base path and defaults to `/api`.
-
-```bash
-pnpm type-check
-pnpm test
-pnpm build
-pnpm preview
-```
-
-Serve the production files from `frontend/dist/` behind a reverse proxy that forwards `/api/*` to FastAPI, strips the prefix, and streams the event response without buffering. Frontend configuration is public. Keep provider keys in `backend/.env`.
+For component-level development, configure the corresponding backend and frontend environment files and follow the development instructions.
 
 ## 🛠️ Development approach
 
@@ -291,59 +245,21 @@ The goal is to understand the agent-engineering fundamentals, not just to use a 
 
 ## 🧪 Development & Code Quality
 
-The project incorporates automated testing, linting, formatting and static type checking to maintain code quality, consistency and reliability throughout development.
+## Continuous Integration
 
-Run the following backend commands from `backend/`.
+The project uses GitHub Actions to automatically validate
+backend and frontend changes on pushes and pull requests.
 
-### Automated Testing — pytest
+| Backend | Frontend |
+| --- | --- |
+| pytest with PostgreSQL | Frontend tests |
+| Ruff linting | TypeScript validation |
+| mypy | Production build |
+| Alembic migration validation | Locked dependency installation |
 
-Execute the complete test suite:
+Formatting and line-length checks are advisory to preserve the project's established code style.
 
-```bash
-uv run python -m pytest
-```
-
-Execute a specific test file:
-
-```bash
-uv run python -m pytest tests/test_llm_endpoint.py
-```
-
-### Linting — Ruff
-
-Analyse the codebase and identify potential issues:
-
-```bash
-uv run ruff check .
-```
-
-Automatically fix supported linting violations:
-
-```bash
-uv run ruff check . --fix
-```
-
-### Code Formatting — Ruff
-
-Apply the project's formatting conventions:
-
-```bash
-uv run ruff format .
-```
-
-Verify formatting without modifying files:
-
-```bash
-uv run ruff format --check .
-```
-
-### Static Type Checking — mypy
-
-Validate type annotations and detect type inconsistencies:
-
-```bash
-uv run python -m mypy
-```
+The [CI workflow](.github/workflows/ci.yml) runs on pushes and pull requests. The backend job runs PostgreSQL-backed tests, Ruff, mypy, and Alembic validation on a separate database. Line-length and formatting checks report the existing style backlog as advisory. Other Ruff checks remain required. The frontend job uses the pnpm lockfile and runs TypeScript checks, tests, and the production build. CI uses test-only configuration values.
 
 All development tools are configured centrally in `pyproject.toml` and managed as development dependencies through uv.
 
@@ -371,11 +287,15 @@ validation, limitations, and lessons learned.
 ### Additional documentation
 
 - [Frontend Implementation](docs/frontend-implementation.md)
+- [Productization](docs/productization.md)
 - [Python & Agent Engineering Developer Reference](docs/Python-and-Agent-Engineering-Developer-Reference.md)
+- [Docker & Deployment Engineering Developer Reference](docs/Docker-and-Deployment-Engineering-Developer-Reference.md)
 
 ## 🔄 Current Status
 
 **Level 1 — Single Agent: Completed**
+
+**Productization I: Completed**
 
 **v2.1 — LangGraph Fundamentals** *(in progress)*
  

@@ -3,8 +3,10 @@
 # Prerequisites:
 # Docker installed and running, with Docker Compose available.
 
-# Before starting the application, create the root .env
-# based on .env.example and configure the required credentials.
+# Run from the repository root. Copy .env.example to .env and configure
+# PostgreSQL, OpenAI, Tavily, and MCP_ENCRYPTION_KEY.
+# DATABASE_URL uses postgres:5432 on the Compose network.
+# See the README for key generation. Keep the same key across upgrades.
 
 # 1. Validate the Docker Compose configuration.
 docker compose -f docker-compose.prod.yml config --quiet
@@ -15,16 +17,18 @@ docker compose -f docker-compose.prod.yml up -d --build
 # 3. Verify the status of the services.
 docker compose -f docker-compose.prod.yml ps -a
 
+# The migrations service should exit with code 0 after applying Alembic migrations.
 # Access ARA at http://localhost:8080
 
 # Additional commands:
 
-# Stop application preserving data
+# Stop the application and preserve the database and report volumes.
+# Removing these volumes can permanently delete research data.
 docker compose -f docker-compose.prod.yml down
 
 # Inspect application logs
 docker compose -f docker-compose.prod.yml logs -f
 
-# Deploy latest app source
-git pull
+# Rebuild and restart after updating the source.
+docker compose -f docker-compose.prod.yml config --quiet
 docker compose -f docker-compose.prod.yml up -d --build
