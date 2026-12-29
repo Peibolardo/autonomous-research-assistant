@@ -250,8 +250,9 @@ class Agent:
             # Check the run's remaining token budget before preparing a model request.
             self.execution_policy.validate_remaining_token_budget(state.execution)
 
+            # Build the context for the agent
             context = self._build_research_context(
-                state.research,
+                state,
                 repetition_detected,
                 iteration == execution_limit,
             )
@@ -363,16 +364,12 @@ class Agent:
             if self.execution_policy.has_reached_synthesis_threshold(state.execution):
                 return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT, publisher)
 
+            # Switch to synthesis when the global tool budget is exhausted.
+            if self.execution_policy.get_remaining_tool_calls(state.execution) == 0:
+                return await self._synthesize(state, AgentTerminationReason.TOOL_CALL_LIMIT, publisher)
+
             # Creates the tool batch and separate between executed and rejected based on repetition
             batch = self._prepare_tool_batch(state.execution, response.tool_calls)
-
-            # Count only admitted calls toward the execution budget.
-            if self.execution_policy.exceeds_tool_budget(state.execution, len(batch.allowed_calls)):
-                return await self._synthesize(
-                    state,
-                    AgentTerminationReason.TOOL_CALL_LIMIT,
-                    publisher,
-                )
 
             # Record model output before appending the matching tool results.
             iteration_items = cast(
@@ -478,7 +475,7 @@ class Agent:
             # Compress older research when another tool-enabled invocation remains.
             if (iteration < execution_limit and state.research.unsummarized_items and self.execution_policy.should_summary_context(state.execution, unsummarized_tokens)):
 
-                next_context = self._build_research_context(state.research, repetition_detected, iteration + 1 == execution_limit,after_compression=True)
+                next_context = self._build_research_context(state, repetition_detected, iteration + 1 == execution_limit,after_compression=True)
                 remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
                 await self._trigger_summarization(state, next_context, tools, remaining_budget, publisher)
 
@@ -638,11 +635,19 @@ class Agent:
         batch = ToolBatch()
         admitted_counts: Counter[str] = Counter()
 
+        # Check hoy many tools to execute are left
+        available_calls = self.execution_policy.get_available_iteration_tool_calls(state)
+
         for tool_call in tool_calls:
             fingerprint = ToolUtils.get_tool_fingerprint(tool_call)
 
             if self.execution_policy.exceeds_repetition_limit(state, fingerprint, admitted_counts[fingerprint]):
+
+                batch.repetition_detected = True
                 batch.rejected_results[tool_call.call_id] =  ToolUtils.build_repetition_result(tool_call)
+
+            elif len(batch.allowed_calls) >= available_calls:
+                batch.rejected_results[tool_call.call_id] =  ToolUtils.build_rejected_result(tool_call)
 
             else:
                 batch.allowed_calls.append(tool_call)
@@ -656,14 +661,14 @@ class Agent:
     """
     def _build_research_context(
         self,
-        research: ResearchState,
+        state: AgentState,
         repetition_detected: bool,
         last_execution_iteration: bool,
         *,
         after_compression: bool = False,
     ) -> ResponseInputParam:
 
-        context = research.build_context(after_compression=after_compression)
+        context = state.research.build_context(after_compression=after_compression)
 
         # Warn the model about repetitions from the previous batch.
         if repetition_detected:
@@ -678,6 +683,12 @@ class Agent:
                 "role": "developer",
                 "content": self.PRE_SYNTHESIS_PROMPT,
             })
+
+        # Add the state execution to the agent with the objective to give it context and limits
+        context.append({
+            "role": "developer",
+            "content": self._build_execution_state_context(state.execution)
+        })
 
         return context
 
@@ -944,3 +955,37 @@ class Agent:
         if (result.success and result.name == MCPDiscoveryTool.name and isinstance(result.metadata, MCPDiscoveryMetadata)):
 
             tool_registry.register_external_tools(result.metadata, self.mcp_client)
+
+    """
+    Build temporary execution instructions to help the model plan
+    its research within the remaining iteration and tool budgets.
+    """
+    def _build_execution_state_context(self, execution: ExecutionState,) -> str:
+
+        # Reserve the final iteration for synthesis.
+        execution_limit = self.agent_config.max_iterations - 1
+
+        # The execution state has not yet been updated for the upcoming iteration.
+        current_iteration = execution.iteration + 1
+
+        remaining_iterations = max(0, execution_limit - current_iteration)
+
+        remaining_tool_calls = self.execution_policy.get_remaining_tool_calls(
+            execution
+        )
+
+        available_tool_calls = self.execution_policy.get_available_iteration_tool_calls(
+            execution
+        )
+
+        return (
+            "Current execution constraints:\n\n"
+            f"- Research iteration: {current_iteration} of {execution_limit}.\n"
+            f"- Remaining research iterations after this turn: {remaining_iterations}.\n"
+            f"- Remaining tool calls: {remaining_tool_calls}.\n"
+            f"- Maximum tool calls permitted in this iteration: {available_tool_calls}.\n"
+            "- Final synthesis is reserved separately.\n\n"
+            "Plan your next actions according to these constraints. "
+            "Prioritize relevant, high-value tool calls and avoid redundant operations. "
+            "Preserve sufficient resources to complete the requested research deliverable."
+        )

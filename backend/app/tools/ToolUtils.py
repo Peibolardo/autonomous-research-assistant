@@ -43,3 +43,20 @@ class ToolUtils:
             normalized_arguments = tool_call.arguments
 
         return f"{tool_call.name}:{normalized_arguments}"
+
+    """
+    Return a failed ToolResult for excessive iteration tools
+    """
+    @staticmethod
+    def build_rejected_result(tool_call: ToolCall) -> ToolResult:
+        return ToolResult(
+            call_id=tool_call.call_id,
+            name=tool_call.name,
+            success=False,
+            output=None,
+            error=(
+                "Tool call rejected because the available tool-call limit "
+                "for this iteration has been reached. Prioritize remaining "
+                "research operations within the supplied execution constraints."
+            ),
+        )

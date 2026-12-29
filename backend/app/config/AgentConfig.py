@@ -26,16 +26,20 @@ class AgentConfig(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
+    # Execution limits
+    max_total_tokens: int = Field(default=150_000, validation_alias="MAX_AGENT_TOKENS", gt=0 )
+    synthesis_token_budget: int = Field(default=25_000, validation_alias="SYNTHEZISE_TOKENS", gt=0)
+    min_output_tokens: int = Field(default=1024, gt=0)
+    input_safety_margin: int = Field(default=2000, ge=0)
     max_iterations: int = Field(default=10, validation_alias="MAX_AGENT_ITERATIONS", gt=0)
+
+    # Tools config 
     max_tool_calls: int = Field(default=20, validation_alias="MAX_TOOL_CALLS", gt=0)
     max_identical_tool_calls: int = Field(default=3, ge=1)
     max_concurrent_tool_calls: int = Field(default=5, ge=1)
     max_tool_output_tokens: int = Field(default=4000, ge=1)
-
-    max_total_tokens: int = Field(default=130_000, validation_alias="MAX_AGENT_TOKENS", gt=0 )
-    synthesis_token_budget: int = Field(default=25_000, validation_alias="SYNTHEZISE_TOKENS", gt=0)
-    min_output_tokens: int = Field(default=1024, gt=0)
-    input_safety_margin: int = Field(default=2000, ge=0)
+    max_tool_calls_per_iteration: int = Field(default=5, ge=1)
+    max_tool_batch_output_tokens: int = Field(default=12000, ge=1)
 
     # Execution summary and compression limits
     execution_summary_max_output_tokens: int = 2000
