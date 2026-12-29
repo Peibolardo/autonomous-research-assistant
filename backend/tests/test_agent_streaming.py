@@ -36,6 +36,7 @@ from app.exceptions.custom_exceptions.PersistenceExceptions import (
 )
 from app.infraestructure.PublisherService import PublisherService
 from app.infraestructure.SerializeService import SerializeService
+from app.infraestructure.SessionOperationManager import SessionOperationManager
 from app.main import app
 from app.router.AgentRouter import AgentStreamingResponse
 from app.services.AgentExecutionService import AgentExecutionService
@@ -54,6 +55,7 @@ def lifecycle() -> tuple[AgentService, Mock, Mock]:
     sessions.resolve_session.return_value = SessionDTO(
         id=uuid4(), title="Research", summary=None, created_at=now, updated_at=now,
     )
+    sessions.get_session.return_value = sessions.resolve_session.return_value
     executions = Mock(spec=AgentExecutionService)
     executions.start_execution.return_value = uuid4()
     agent = Mock(spec=Agent)
@@ -61,7 +63,7 @@ def lifecycle() -> tuple[AgentService, Mock, Mock]:
     artifacts.get_recent_artifacts_by_session_id.return_value = []
     agent.agent_config = AgentConfig()
     return AgentService(
-        sessions, executions, ModelConfig(), agent, ToolRegistry(),
+        sessions, executions, SessionOperationManager(), ModelConfig(), agent, ToolRegistry(),
         artifact_service=artifacts, session_memory_service=sessions,
     ), agent, executions
 
@@ -95,7 +97,7 @@ def test_done_waits_for_atomic_finalization_with_collected_records(
         commit_allowed = asyncio.Event()
         memory_started = asyncio.Event()
         memory_finished = asyncio.Event()
-        service.session_memory_service = SessionService(Mock())
+        service.session_memory_service = SessionService(Mock(), service.operation_manager)
 
         async def trigger(*args: object) -> None:
             memory_started.set()
@@ -288,7 +290,7 @@ def test_concurrent_streams_share_no_events_or_publisher(
 
         async def collect(message: str) -> list[ExecutionEvent]:
             return [
-                event async for event in service.execute_session(AgentRequest(message=message))
+                event async for event in service.execute_session(AgentRequest(session_id=uuid4(), message=message))
             ]
 
         agent.run.side_effect = run
@@ -309,7 +311,7 @@ def test_unknown_session_returns_http_error_before_the_stream_starts(
 ) -> None:
     service, agent, executions = lifecycle
     sessions = Mock(spec=SessionService)
-    sessions.resolve_session.side_effect = SessionNotFoundError("Session not found.")
+    sessions.get_session.side_effect = SessionNotFoundError("Session not found.")
     monkeypatch.setattr(service, "session_service", sessions)
     monkeypatch.setitem(app.dependency_overrides, get_agent_service, lambda: service)
 

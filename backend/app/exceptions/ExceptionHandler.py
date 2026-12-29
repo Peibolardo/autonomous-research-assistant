@@ -1,4 +1,6 @@
 from fastapi import Request, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.exceptions.custom_exceptions.AgentExceptions import (
@@ -15,6 +17,7 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMProviderError,
     LLMRateLimitError,
 )
+from app.exceptions.custom_exceptions.MCPExceptions import MCPManagementError
 from app.exceptions.custom_exceptions.PersistenceExceptions import (
     ArtifactFileNotFoundError,
     ArtifactNotFoundError,
@@ -81,3 +84,27 @@ class ExceptionHandler:
             )
 
         return JSONResponse(status_code=status_code, content={"error": str(exc)})
+
+    """
+    Return a safe MCP management error using the existing API error format.
+    """
+    @staticmethod
+    async def handle_mcp_management_exception(
+        request: Request, exc: MCPManagementError,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"error": str(exc)})
+
+    """
+    Keep submitted credentials out of validation responses for the MCP management API.
+    """
+    @staticmethod
+    async def handle_request_validation_exception(
+        request: Request, exc: RequestValidationError,
+    ) -> JSONResponse:
+        path = request.url.path.removeprefix(request.scope.get("root_path", ""))
+        if path.startswith("/mcp-servers/"):
+            return JSONResponse(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                content={"error": "Invalid MCP configuration request."},
+            )
+        return await request_validation_exception_handler(request, exc)

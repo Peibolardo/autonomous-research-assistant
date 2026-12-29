@@ -75,3 +75,22 @@ class ArtifactRepository(BaseRepository[Artifact]):
         result = await self.db.execute(statement)
 
         return list(result.scalars().all())
+
+    """
+    Collect storage references across every execution status for a session, or
+    collect the references that other sessions still own.
+    """
+    async def find_file_references(
+        self, session_id: UUID, *, exclude_session: bool = False,
+    ) -> set[str]:
+        condition = (
+            AgentExecution.session_id != session_id if exclude_session
+            else AgentExecution.session_id == session_id
+        )
+        statement = (
+            select(Artifact.file_path)
+            .join(AgentExecution, Artifact.execution_id == AgentExecution.id)
+            .where(condition)
+            .distinct()
+        )
+        return set((await self.db.scalars(statement)).all())

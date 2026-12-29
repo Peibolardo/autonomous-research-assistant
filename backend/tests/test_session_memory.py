@@ -18,6 +18,7 @@ from app.dto.llms.LLMResponse import LLMResponse
 from app.dto.persistence.ArtifactDTO import ArtifactDTO
 from app.dto.tools.ToolCall import ToolCall
 from app.exceptions.custom_exceptions.LLMExceptions import LLMConnectionError
+from app.infraestructure.SessionOperationManager import SessionOperationManager
 from app.infraestructure.SummaryService import SummaryService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.models.Session import Session
@@ -51,7 +52,8 @@ def memory(
     llm = Mock(spec=LLMClient)
     summary = SummaryService(llm, ModelConfig(), AgentConfig())
     service = SessionService(
-        factory, summary_service=summary, artifact_service=ArtifactService(factory, tmp_path),
+        factory, SessionOperationManager(),
+        summary_service=summary, artifact_service=ArtifactService(factory, tmp_path),
     )
     return service, factory, llm
 

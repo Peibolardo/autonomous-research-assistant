@@ -1,6 +1,5 @@
 import asyncio
 import json
-from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -12,11 +11,12 @@ from openai.types.responses import Response, ResponseFunctionToolCall
 from stream_support import done_payload
 
 from app.dto.tools.ToolCall import ToolCall
+from app.infraestructure.CredentialEncryptionService import CredentialEncryptionService
 from app.infraestructure.TokenEstimator import TokenEstimator
 from app.mappers.ToolMappers import ToolMappers
 from app.mcp.client.MCPClient import MCPClient
-from app.mcp.client.MCPServerConfig import MCPServerConfig
 from app.mcp.client.MCPServerRegistry import MCPServerRegistry
+from app.models.MCPServerSettings import MCPServerSettings
 from app.tools.implementations.mcp_discovery.MCPDiscoveryMetadata import MCPDiscoveryMetadata
 from app.tools.implementations.mcp_discovery.MCPDiscoveryTool import MCPDiscoveryTool
 from app.tools.implementations.mcp_tool.MCPTool import MCPTool
@@ -27,12 +27,9 @@ SCHEMA = {"type": "object", "properties": {"id": {"type": "integer"}}}
 
 
 def test_mcp_discovery_metadata_is_private_and_registration_is_idempotent(
-    tool_estimator: TokenEstimator, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    tool_estimator: TokenEstimator, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("MCP_TOKENS", raising=False)
-    monkeypatch.delenv("MCP_TOKENS__GITHUB", raising=False)
-    client = MCPClient(MCPServerRegistry(MCPServerConfig()))
+    client = MCPClient(MCPServerRegistry([]), Mock(spec=CredentialEncryptionService))
     discovery = MCPDiscoveryTool(client)
     global_registry = ToolRegistry()
     global_registry.register_tool(discovery)
@@ -166,7 +163,7 @@ def test_agent_recovers_when_an_mcp_server_is_unavailable(
 ) -> None:
     app = agent_client.app
     assert isinstance(app, FastAPI)
-    app.state.mcp_client.mcp_registry = MCPServerRegistry(MCPServerConfig(tokens={}))
+    app.state.mcp_client.mcp_registry = MCPServerRegistry([])
     connect = Mock(side_effect=AssertionError("Unavailable servers must not be contacted"))
     monkeypatch.setattr(app.state.mcp_client, "_connect", connect)
     unknown = function_call(
@@ -200,8 +197,9 @@ def test_concurrent_agent_runs_discover_and_execute_independent_remote_tools(
     app = agent_client.app
     assert isinstance(app, FastAPI)
     remote_secret = "phase14-fake-secret-in-error"
-    monkeypatch.setenv("MCP_TOKENS__GITHUB", remote_secret)
-    registry = MCPServerRegistry(MCPServerConfig())
+    registry = MCPServerRegistry([MCPServerSettings(
+        server_name="github", enabled=True, encrypted_token="fake-ciphertext",
+    )])
     monkeypatch.setattr(app.state.mcp_client, "mcp_registry", registry)
     initial_definitions = app.state.tool_registry.get_definitions()
     both_discovering = asyncio.Event()

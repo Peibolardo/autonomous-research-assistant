@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
+import IntegrationsControl from '@/components/IntegrationsControl.vue'
 import ExecutionTimeline from '@/components/ExecutionTimeline.vue'
 import MarkdownContent from '@/components/MarkdownContent.vue'
 import { formatDate, formatDuration, formatLabel, formatNumber } from '@/components/workspaceFormat'
@@ -17,6 +18,7 @@ withDefaults(defineProps<{
     loadingHistory?: boolean
     loadingRun?: boolean
     running?: boolean
+    sessionDeleting?: boolean
     historyError?: string
     runError?: string
 }>(), { session: null, activeExecutionId: null, run: null, historyError: '', runError: '' })
@@ -159,6 +161,7 @@ defineEmits<{
                 :disabled="running"
             ></textarea>
             <div class="composer-actions">
+                <IntegrationsControl />
                 <button
                     v-if="running && run?.status === 'running'"
                     type="button"
@@ -167,7 +170,7 @@ defineEmits<{
                 >
                     Stop streaming
                 </button>
-                <button v-else class="button button-primary" type="submit" :disabled="running || !draft.trim()">
+                <button v-else class="button button-primary" type="submit" :disabled="running || sessionDeleting || !draft.trim()">
                     Send research request <span aria-hidden="true">↗</span>
                 </button>
             </div>

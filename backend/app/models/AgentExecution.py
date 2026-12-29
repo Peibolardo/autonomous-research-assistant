@@ -20,6 +20,7 @@ Persist the original request, final response, research summary, and termination 
 Keep run-level usage, timing, and tool counts alongside the ordered steps and artifacts.
 """
 class AgentExecution(Base):
+    
     __tablename__ = "agent_executions"
 
     id: Mapped[UUID] = mapped_column(Uuid,primary_key=True,default=uuid4)

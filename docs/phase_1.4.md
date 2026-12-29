@@ -6,7 +6,9 @@
 **Development milestone** · December 26, 2026  
 **Release reference** · [PR #13 — Phase 1.4](https://github.com/Peibolardo/autonomous-research-assistant/pull/13), branch `phase_1.4`, head `768a7664a262f3682a71c2009aafbb50bbd85f2d`  
 **Previous milestone** · Phase 1.3.5 — Research Workspace & Artifact Evaluation  
-**Next milestone** · Level 2, Phase 2.1 — LangGraph Fundamentals
+**Next milestone** · Productization I, then Level 2, Phase 2.1 — LangGraph Fundamentals
+
+**Productization I reconciliation (December 29, 2026).** The outbound connection, authentication, error-handling and validation descriptions below reflect the final `productization` implementation at [commit `384849c`](https://github.com/Peibolardo/autonomous-research-assistant/commit/384849c7761b9a758f7e4033c79d61211ff2712b). The original Phase 1.4 release and PR #13 test results remain historical records. See [Productization](productization.md) for the later settings persistence and CI architecture.
 
 The reviewed branch is 17 commits ahead of base `24b932e169aff081214e4c9cbbbe14fb005f9b6c`. This phase extends the tool infrastructure implemented in Phases 1.1 and 1.2 rather than replacing it. The main educational objective is to understand tool interoperability, protocol boundaries and how an existing autonomous agent can acquire external capabilities dynamically.
 
@@ -128,7 +130,7 @@ Dynamic discovery is not semantic tool search: the implementation loads all page
 ```text
                  FastAPI lifespan
                  ├─ shared OpenAI and Tavily clients
-                 ├─ MCPServerConfig → MCPServerRegistry → MCPClient
+                 ├─ persisted MCP settings → MCPServerRegistry → MCPClient
                  ├─ global ToolRegistry (four native tools + discovery)
                  ├─ shared ToolExecutor
                  │
@@ -149,10 +151,10 @@ Dynamic discovery is not semantic tool search: the implementation loads all page
 | --- | --- |
 | [create_mcp_server](../backend/app/mcp/MCPServer.py) | Build the SDK server and bind list/call callbacks. |
 | [MCPToolHandlers](../backend/app/mcp/MCPToolHandlers.py) | Translate inbound MCP tool requests to ARA's existing executor and map outcomes back to MCP. |
-| [MCPExternalServer](../backend/app/mcp/MCPExternalServer.py) | Describe a configured endpoint, purpose, authentication requirement and optional token. |
-| [MCPServerConfig](../backend/app/mcp/MCPServerConfig.py) | Load application-scoped MCP credentials. |
-| [MCPServerRegistry](../backend/app/mcp/MCPServerRegistry.py) | Select available configured servers and resolve normalized server names. |
-| [MCPClient](../backend/app/mcp/MCPClient.py) | Discover paginated tools and execute remote calls through owned HTTP/session contexts. |
+| [MCPExternalServer](../backend/app/mcp/client/MCPExternalServer.py) | Describe a configured endpoint, purpose, authentication requirement, enablement and optional encrypted token. |
+| [MCPServerSettings](../backend/app/models/MCPServerSettings.py) | Persist application-scoped MCP settings; replaces Phase 1.4's environment-based MCPServerConfig during Productization I. |
+| [MCPServerRegistry](../backend/app/mcp/client/MCPServerRegistry.py) | Select available configured servers and resolve normalized server names. |
+| [MCPClient](../backend/app/mcp/client/MCPClient.py) | Discover paginated tools and execute remote calls through owned HTTP/session contexts. |
 | [MCPDiscoveryTool](../backend/app/tools/implementations/mcp_discovery/MCPDiscoveryTool.py) | Expose server discovery as a permanent native agent tool. |
 | [MCPTool](../backend/app/tools/implementations/mcp_tool/MCPTool.py) | Adapt an externally discovered tool to the internal BaseTool interface. |
 | [ToolExecutionOutput](../backend/app/tools/ToolExecutionOutput.py) | Separate returned text from optional internal metadata. |
@@ -257,17 +259,11 @@ The current server catalog is declared in code in MCPServerRegistry.py:
 
 The ARA entry serves as a useful self-integration path: the research agent can discover and call its own MCP-exposed tools through HTTP. The registry description mentions calculator tools, although the actual inbound list exposes all four native tools.
 
-MCPExternalServer is a Pydantic BaseModel with `name`, `description`, `url`, `requires_auth` and an optional `SecretStr` token. MCPServerConfig uses BaseSettings with the MCP prefix and a double-underscore nested delimiter:
+At the original Phase 1.4 release, MCPServerConfig loaded application-scoped tokens from nested environment settings such as `MCP_TOKENS__GITHUB`. Productization I removed this obsolete configuration in favor of PostgreSQL-backed MCPServerSettings and management endpoints. MCPExternalServer now holds `name`, `description`, `url`, `requires_auth`, `enabled` and optional `encrypted_token: SecretStr`. The predefined catalog is combined with persisted settings; a server must be enabled and, if authentication is required, have an encrypted credential to be available. Unknown, blank or unavailable server names are rejected as ToolExecutionError; valid lookups are stripped and lowercased.
 
-```dotenv
-MCP_TOKENS__GITHUB=<your-own-token>
-```
+Availability does not establish authentication success. An invalid, expired or insufficiently authorized token may still fail at the remote endpoint.
 
-The constructor loads a copy of each configured server definition with its associated token. A server requiring authentication is omitted if no token is configured. Empty environment values are ignored by settings. Unknown or blank server names are rejected as ToolExecutionError; valid lookups are stripped and lowercased.
-
-The presence of a credential indicates that a configured server can be advertised, not that authentication has succeeded. An invalid, expired or insufficiently authorized token may still fail at the remote endpoint.
-
-When connecting, the client extracts the SecretStr value only to construct the Authorization header. Tokens are not included in the discovery description or the model-facing result. The SDK and remote server handle the actual request. No token exchange, OAuth authorization flow, refresh mechanism, interactive consent or per-user credential store is implemented.
+When connecting, CredentialEncryptionService decrypts the token immediately before constructing the Authorization header. Credentials are not intentionally supplied as model inputs or discovery metadata. However, the client does not scan successful remote tool definitions or call results, so it cannot guarantee that an external server's successful payload is free of credential echoes. Response scanning remains a requirement before public deployment. The SDK and remote server handle the actual request. No token exchange, OAuth authorization flow, refresh mechanism, interactive consent or per-user credential store is implemented.
 
 The inbound MCP mount does not add its own authentication check. Do not equate outbound Bearer authentication with securing inbound tool exposure; they are independent concerns.
 
@@ -279,25 +275,34 @@ The context manager pattern is:
 
 ```python
 @asynccontextmanager
-async def _connect(self, server: MCPExternalServer):
-    headers = {}
-    if server.token is not None:
-        headers["Authorization"] = (
-            f"Bearer {server.token.get_secret_value()}"
-        )
-    # Expected transport-error translation surrounds these contexts.
-    async with httpx2.AsyncClient(
-        headers=headers,
-        timeout=httpx2.Timeout(30.0, read=300.0),
-    ) as http_client:
-        transport = streamable_http_client(
-            server.url, http_client=http_client
-        )
-        async with Client(transport) as client:
-            yield client
+async def _connect(self, server: MCPExternalServer) -> AsyncGenerator[Client]:
+    headers: dict[str, str] = {}
+    if server.encrypted_token is not None:
+        token = self.credential_encryption_service.decrypt(
+            server.encrypted_token.get_secret_value()
+        ).get_secret_value()
+        if not token:
+            raise ToolExecutionError("The stored MCP credential is empty.")
+        headers["Authorization"] = f"Bearer {token}"
+
+    log_scope = mcp_credentials_in_use.set(server.encrypted_token is not None)
+    try:
+        async with httpx2.AsyncClient(
+            headers=headers,
+            timeout=httpx2.Timeout(30.0, read=300.0),
+        ) as http_client:
+            transport = streamable_http_client(server.url, http_client=http_client)
+            async with Client(transport) as client:
+                yield client
+    except* (MCPError, httpx2.HTTPError, OSError):
+        raise ToolExecutionError(
+            f"Unable to communicate with MCP server '{server.name}'."
+        ) from None
+    finally:
+        mcp_credentials_in_use.reset(log_scope)
 ```
 
-This excerpt omits exception handling, explained in Section 3.6. The actual SDK client is yielded only to the caller inside the operation's context. Exiting the context closes the session and HTTP client even when a handled error occurs. ARA reuses the configured client object, not its open network session.
+The excerpt preserves the final operation and exception handling with formatting simplified. The actual SDK client is yielded only to the caller inside the operation's context. A temporary Productization I design yielded a tuple of the client and credentials; it was intentionally reverted to the original single-client contract. Authentication stays within the connection context. The `mcp_credentials_in_use` ContextVar scopes suppression of selected SDK transport logging during authenticated operations and is reset in finally. It is not a response sanitizer. Exiting the context closes the session and HTTP client even when a handled error occurs. ARA reuses the configured client object, not its open network session.
 
 Discovery collects all pages within one connection:
 
@@ -314,9 +319,17 @@ async with self._connect(server) as client:
 return tools
 ```
 
-The caller receives the complete list of SDK Tool instances. Remote execution opens its own connection and calls `client.call_tool(tool_name, arguments)`. The SDK handles the MCP operation and returns CallToolResult.
+The caller receives the complete list of SDK Tool instances. Remote execution opens its own connection and calls `client.call_tool(tool_name, arguments)`. The SDK handles the MCP operation and returns CallToolResult. In final Productization I, the relevant body is:
 
-There is also a private `_create_client` helper in the reviewed code, but the actual list/call methods use `_connect`; the former is not the active connection lifecycle.
+```python
+async with self._connect(server) as client:
+    result = await client.call_tool(tool_name, arguments)
+    if result.is_error:
+        return CallToolResult(content=[], is_error=True)
+    return result
+```
+
+Both operations acquire only Client, never a credential tuple. Expected transport exceptions are translated into sanitized ToolExecutionError. Successful responses are returned unchanged; `_check_payload()` was removed and successful-response credential scanning is deferred. Remote error content is discarded rather than forwarded.
 
 The trade-off of on-demand sessions is straightforward resource ownership and isolation at the cost of repeated initialization and connection overhead. Pagination has no explicit page-count limit or repeated-cursor guard; the agent's outer deadline offers a separate bound for research executions.
 
@@ -574,7 +587,7 @@ metadata: BaseModel | None = Field(default=None, exclude=True)
 
 That Pydantic setting excludes metadata from standard model serialization. ToolMappers.map_tool_result independently constructs an explicit envelope containing success, truncated, output and error, so it also does not include metadata. The metadata remains available to Python code while processing the result.
 
-This is an architectural separation, not encryption or a general guarantee that arbitrary internal objects are secret. The specific discovery metadata carries server identity and schemas, not credential values.
+This is an architectural separation, not encryption or a general guarantee that arbitrary internal objects are secret. The specific discovery metadata carries server identity and schemas rather than explicitly attached credential values. A remote schema or description could nevertheless contain a credential echo; successful discovery payloads are not scanned for credentials.
 
 #### End-to-end discovery diagram
 
@@ -741,14 +754,14 @@ Errors should be translated where their technical meaning changes, while unexpec
 | Malformed JSON or non-object remote arguments | MCPTool.validate_arguments → Pydantic ValidationError | ToolValidationError → failed ToolResult |
 | Native arguments violate Pydantic model | BaseTool.validate_arguments | ToolValidationError → failed ToolResult |
 | Authentication/HTTP/network/expected protocol errors | MCPClient | ToolExecutionError → failed ToolResult |
-| Remote server reports is_error=True | MCPTool.execute | ToolExecutionError → failed ToolResult |
+| Remote server reports is_error=True | MCPClient sanitizes content; MCPTool.execute translates error flag | ToolExecutionError → failed ToolResult |
 | Unsupported remote content type | MCPTool normalization | ToolExecutionError → failed ToolResult |
 | Unknown internal tool | ToolRegistry → ToolExecutor | ToolNotFoundError → failed ToolResult |
 | Unexpected internal exception | Not caught by expected-failure handlers | Propagates to outer application failure handling |
 
 A well-formed MCP argument dictionary can still contain invalid fields for a particular operation. This can lead to a remote protocol or tool error, which is not the same as failing ARA's local JSON-object validation.
 
-The executor constructs failed results with public messages (`Tool is not registered`, `Invalid tool arguments` or `Tool execution failed`). Detailed remote error content is not returned directly in those outcomes. The executor logs the exception class rather than raw provider error contents in its expected-error path. The original exception remains available as a chained cause.
+The executor constructs failed results with public messages (`Tool is not registered`, `Invalid tool arguments` or `Tool execution failed`). Detailed remote error content is not returned directly in those outcomes. The executor logs the exception class rather than raw provider error contents in its expected-error path. Final MCPClient transport translation uses `from None` to suppress the original provider exception in the displayed chain. This is not a guarantee of redaction from arbitrary application logs or successful remote data.
 
 #### Why except* is necessary for grouped asynchronous errors
 
@@ -759,10 +772,10 @@ Python ExceptionGroup can contain multiple exceptions, including other nested Ex
 In the MCP client's _connect context manager, the relevant handler is:
 
 ```python
-except* (MCPError, httpx2.HTTPError, OSError) as exc:
+except* (MCPError, httpx2.HTTPError, OSError):
     raise ToolExecutionError(
         f"Unable to communicate with MCP server '{server.name}'."
-    ) from exc
+    ) from None
 ```
 
 The except* clause matches the applicable subgroup, including matching errors inside nested groups. If the failures are entirely expected transport/protocol errors, the translated ToolExecutionError can be consumed by the ordinary tool executor path.
@@ -777,7 +790,7 @@ Cancellation is not mapped to success or a normal tool failure. The context mana
 
 MCP CallToolResult can contain structured content and typed content blocks. ARA's existing ToolResult expects text. The adapter therefore implements an explicit normalization policy:
 
-1. If is_error is true, raise an expected ToolExecutionError instead of returning remote error content.
+1. If is_error is true, MCPClient first returns an empty error result; MCPTool raises an expected ToolExecutionError instead of returning remote error content.
 2. Prefer structured_content when present, serialized with json.dumps and Unicode preserved.
 3. Otherwise collect TextContent blocks and join them with newline separators.
 4. If there are content blocks but none are textual, raise an expected unsupported-content failure. A mixed response keeps text and ignores non-text blocks. An empty response becomes an empty string.
@@ -842,8 +855,8 @@ The branch also contains small non-functional edits to document-generator format
 | MCP dependency | `mcp>=2.4,<3` | SDK compatibility range in pyproject.toml |
 | MCP server name/version | autonomous-research-assistant / 0.1.0 | Inbound SDK identification |
 | Inbound MCP route | `/mcp/` | Streamable HTTP endpoint |
-| `MCP_TOKENS__GITHUB` | Optional secret; no default token | Enables configured GitHub endpoint |
-| Environment prefix/delimiter | MCP_ / __ | Nested token settings |
+| MCP credential settings | PostgreSQL encrypted token and enabled flag | Productization I replaces the original MCP_TOKENS__GITHUB environment configuration |
+| MCP_ENCRYPTION_KEY | Separate Fernet key; no real key in source | Enables encryption/decryption of stored credentials |
 | Outbound HTTP timeout | 30 s; read timeout 300 s | Per-operation transport settings |
 | Inbound tool output cap | 4,000 tokens | Fixed handler limit |
 | Agent tool output cap | Existing AgentConfig default 4,000 | Shared native/outbound result cap |
@@ -871,7 +884,7 @@ npx -y @modelcontextprotocol/inspector
 
 Choose the Streamable HTTP transport and the local endpoint `http://127.0.0.1:8000/mcp/`. Verify the four native definitions and call the calculator with `{"expression":"2 + 2"}`. The expected text result is 4.0. Try missing arguments or a division-by-zero expression to exercise the tool-error contract.
 
-For outbound testing, configure a valid token in the backend environment or local .env if using GitHub, then start/restart the application. Ask the research agent to discover GitHub tools and inspect a repository to which the credential grants access. For the local ARA server no token is required. The resulting trace should show discover_mcp_tools followed by an available namespaced remote call in a later iteration. Work with read-only operations when testing; avoid broad write-capable credentials.
+For outbound testing on the final Productization I branch, configure the separate Fernet key in the local environment, start the application and submit a valid scoped GitHub token through the integration settings interface or management API. The original Phase 1.4 environment-token configuration is historical. Ask the research agent to discover GitHub tools and inspect a repository to which the credential grants access. For the local ARA server no token is required. The resulting trace should show discover_mcp_tools followed by an available namespaced remote call in a later iteration. Work with read-only operations when testing; avoid broad write-capable credentials.
 
 Do not commit real credentials. The example token placeholder is not a real credential. The server catalog is currently declared in code; adding a different server requires a new configured definition rather than simply providing an arbitrary URL to discovery.
 
@@ -899,6 +912,7 @@ The following are explicitly **not implemented** features:
 - **Arbitrary JSON Schema validation:** the local MCP adapter verifies JSON object shape, not all schema constraints. Remote validation is relied upon.
 - **Persistent connections or discovery cache:** connections are created on demand; tools are rediscovered for new runs when required. Repeated discovery does not refresh an existing adapter's schema because duplicates are skipped.
 - **Complete OAuth and per-user authorization:** outbound credentials are application-scoped, with Bearer-token support. There is no OAuth login/refresh implementation, tenant credential isolation or per-operation consent mechanism.
+- **Credential-response scanning:** successful discovery definitions and successful tool-call results are returned without credential scanning. The removed temporary tuple-based connection and `_check_payload()` are not part of the final implementation. Targeted logging protection and sanitized error paths remain but do not protect successful payloads from plaintext or ciphertext echoes. Preventing downstream credential exposure from such payloads is a deferred security requirement before public deployment.
 - **Inbound access control:** the native tools are exposed through a local development MCP mount without an additional application authentication mechanism. A publicly deployed endpoint would need an appropriate authenticated boundary and rate/usage limits.
 - **External tool authorization policies:** discovery exposes all tools returned by a configured server. There is no explicit per-tool allowlist, destructive-action confirmation, least-privilege enforcement inside ARA or automated MCP annotation-based safety policy. A server-prefixed name is not an authorization boundary.
 - **Large catalogs and name constraints:** dynamic discovery reduces initial context consumption, but subsequent requests can be large. Selected-server catalogs are not searched semantically or capped by tool count. Arbitrary names and schemas are not normalized for every possible provider.
@@ -934,14 +948,11 @@ The test performs actual JSON-RPC operations against the local FastAPI test appl
 
 ### 6.2. Outbound client tests
 
-[test_mcp_client.py](../backend/tests/test_mcp_client.py) covers nine cases:
+At the original Phase 1.4 release, [test_mcp_client.py](../backend/tests/test_mcp_client.py) covered nine cases. Productization I updated the client tests to exercise encrypted settings, availability, local transport/session ownership, paginated discovery, call forwarding with/without Bearer authorization, sanitized unauthorized/network/timeout failures and nested exception groups. It also checks sanitized remote error results and invalid ciphertext rejection before a connection is opened.
 
-- Credentials loaded from environment or dotenv; GitHub absent without token; case-insensitive server resolution; secrets not rendered in normal model representation.
-- Paginated discovery and call forwarding through a local ASGI MCP server, with and without Bearer authorization; HTTP clients closed after both operations.
-- Unauthorized response, network error and read timeout translated without exposing synthetic tokens in public messages/logs.
-- Nested grouped expected failures translated; mixed groups retain unexpected RuntimeError; session and HTTP client contexts exit.
+The developer reported **11 passed, 2 xfailed** for the focused final MCP client suite (`uv run python -m pytest tests/test_mcp_client.py`). The two strict xfails are the credential exposure checks for successful discovery (a credential-bearing tool definition) and successful execution (credential-bearing result text). These are explicitly deferred requirements, not passing safeguards. A strict expected failure remains visible in CI; an unexpected pass would require revisiting the marker.
 
-The tests substitute local transports and synthetic credentials, so they exercise protocol and cleanup behavior without contacting live GitHub.
+The tests substitute local transports and synthetic credentials, so they exercise protocol and cleanup behavior without contacting live GitHub. These focused Productization I results do not replace the historical PR #13 full-suite results above. See [Productization — validation](productization.md#p5--validation-and-portfolio-readiness) for the subsequent GitHub Actions workflow.
 
 ### 6.3. Adapter and integration tests
 
@@ -1007,7 +1018,7 @@ Asynchronous transport/session code can report several failures in an ExceptionG
 Dynamic discovery avoids exposing all catalogs initially and avoids embedding schemas in model-facing discovery output. Subsequent schemas are counted by the existing request estimator; remote result text uses the same truncation cap and timing/usage policies as native tools. Larger catalogs remain a limitation.
 
 **Is MCP access authenticated and production-ready?**  
-Outbound calls support configured Bearer tokens scoped to the application. There is no complete OAuth flow, per-user permission system or separate inbound authentication implemented. A production deployment would need those controls as appropriate, plus operation-specific safeguards.
+Outbound calls support configured Bearer tokens scoped to the application. There is no complete OAuth flow, per-user permission system or separate inbound authentication implemented. A production deployment would need those controls as appropriate, plus operation-specific safeguards and credential-response scanning. Error sanitization and scoped logging alone do not guarantee that successful external payloads are credential-free.
 
 **How does this prepare the project for LangGraph?**  
 ARA now has a clear boundary for tool execution, an isolated set of available capabilities, explicit failure translation and an observable loop. LangGraph can later orchestrate these operations through nodes, state and routing without duplicating the underlying MCP or native tool logic.
@@ -1026,6 +1037,7 @@ ARA now has a clear boundary for tool execution, an isolated set of available ca
 - [x] Reuse tool admission, timing, observability and token protection.
 - [x] Translate expected protocol, transport and remote tool failures.
 - [x] Automated and manual validation reported in PR #13.
+- [ ] Credential-response scanning of successful discovery and execution payloads (required before public deployment; two strict xfails track the gap).
 - [ ] Persistent connections, full OAuth, fine-grained permissions, stronger schema validation and evidence adapters (future improvements, not phase completion requirements).
 
 Level 1 is now implemented through the Phase 1.4 branch: an independent tool-using research agent with bounded execution, context management, durable sessions, evaluation, frontend observability and standardized inbound/outbound tool interoperability.

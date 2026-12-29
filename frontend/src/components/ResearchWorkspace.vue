@@ -12,6 +12,7 @@ const { workspace, widths, resizing, startResize, moveResize, stopResize, resize
 const {
     activeSession,
     activeSessionId,
+    activeSessionDeleting,
     activeExecutionId,
     sessions,
     executions,
@@ -24,11 +25,14 @@ const {
     loadingExecution,
     running,
     sessionError,
+    sessionActionError,
+    pendingSessionDeletes,
     historyError,
     runError,
     artifactError,
     loadSessions,
     renameSession,
+    deleteSession,
     selectSession,
     selectExecution,
     resetWorkspace,
@@ -58,6 +62,9 @@ const runArtifacts = computed(() => artifacts.value.flatMap((artifact, reportInd
             :loading="loadingSessions"
             :locked="running"
             :error="sessionError"
+            :action-error="sessionActionError"
+            :pending-deletes="pendingSessionDeletes"
+            @delete-session="deleteSession"
             @select="selectSession"
             @new-session="resetWorkspace()"
             @retry="loadSessions"
@@ -88,6 +95,7 @@ const runArtifacts = computed(() => artifacts.value.flatMap((artifact, reportInd
             :loading-history="loadingHistory"
             :loading-run="loadingExecution"
             :running="running"
+            :session-deleting="activeSessionDeleting"
             :history-error="historyError"
             :run-error="runError"
             @select="selectExecution"

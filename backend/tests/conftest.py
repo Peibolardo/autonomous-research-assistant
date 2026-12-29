@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,8 +7,10 @@ from uuid import uuid4
 
 import pytest
 import tiktoken
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from openai.types.responses import Response
+from sqlalchemy.ext.asyncio import AsyncSession
 from tavily import AsyncTavilyClient
 
 from app.core import lifespan
@@ -23,6 +26,16 @@ from app.services.ArtifactService import ArtifactService
 from app.tools.implementations.document_generator.DocumentGeneratorTool import (
     DocumentGeneratorTool,
 )
+
+
+@pytest.fixture
+def postgres_url() -> str:
+    url = os.environ.get("ARA_TEST_DATABASE_URL")
+    if url is None:
+        pytest.skip(
+            "Set ARA_TEST_DATABASE_URL to run against a dedicated PostgreSQL test database."
+        )
+    return url
 
 
 @pytest.fixture
@@ -82,10 +95,17 @@ def agent_client(
     monkeypatch.setenv("MIN_OUTPUT_TOKENS", "16")
     database_url = "postgresql+asyncpg://test:test@localhost/test"
     monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setenv("MCP_ENCRYPTION_KEY", Fernet.generate_key().decode())
     database = MagicMock(spec=Database)
     database.session_factory = MagicMock()
+    mcp_settings_db = MagicMock(spec=AsyncSession)
+    mcp_settings = Mock()
+    mcp_settings.all.return_value = []
+    mcp_settings_db.scalars.return_value = mcp_settings
+    database.session_factory.begin.return_value.__aenter__.return_value = mcp_settings_db
     # Exercise the real SSE orchestration while keeping persistence outside these agent tests.
     session_service = SimpleNamespace(
+        get_session=AsyncMock(side_effect=lambda session_id: SimpleNamespace(id=session_id, summary=None)),
         resolve_session=AsyncMock(
             side_effect=lambda *_args, **_kwargs: SimpleNamespace(id=uuid4(), summary=None),
         ),

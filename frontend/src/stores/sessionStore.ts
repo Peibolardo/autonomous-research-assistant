@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-import { apiUrl, checkResponse, requestJson } from '@/api/http'
+import { apiUrl, checkResponse, request, requestJson } from '@/api/http'
 import type AgentExecution from '@/interfaces/AgentExecution'
 import type Session from '@/interfaces/Session'
 import type SessionUpdate from '@/interfaces/SessionUpdate'
@@ -37,11 +37,19 @@ export const useSessionStore = defineStore('session', () => {
         return response.json() as Promise<Session>
     }
 
+    /**
+     * Wait for the backend to delete the session and its associated data.
+     */
+    async function deleteSession(sessionId: string): Promise<void> {
+        await request(`/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
+    }
+
     return {
         activeSessionId,
         getSessions,
         getSessionExecutions,
         updateSessionTitle,
+        deleteSession,
     }
 
 })

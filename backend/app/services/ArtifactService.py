@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from pathlib import Path, PureWindowsPath
 from uuid import UUID
 
@@ -13,9 +14,11 @@ from app.mappers.PersistenceMappers import PersistenceMappers
 from app.repositories.ArtifactRepository import ArtifactRepository
 
 """
-Read persisted artifact metadata and locate local downloads.
+Read artifact metadata and manage local files for downloads and cleanup.
 """
 class ArtifactService:
+
+    logger = logging.getLogger(__name__)
 
     """
     Use the shared session factory and the document generator's storage directory.
@@ -86,3 +89,61 @@ class ArtifactService:
             file_path.read_text,
             encoding="utf-8",
         )
+
+    """
+    Remove unreferenced artifacts after the caller commits its database changes.
+    Cleanup is best effort. A file that cannot be removed may remain on disk.
+    """
+    async def remove_files(self, references: set[str], retained_references: set[str]) -> None:
+        await asyncio.to_thread(self._remove_files, references, retained_references)
+
+    """
+    Resolve retained references before cleanup so aliases protect the same file.
+    Refuse to unlink symlinks or files reached through a symlink.
+    """
+    def _remove_files(self, references: set[str], retained_references: set[str]) -> None:
+        try:
+            root = self.storage_dir.resolve(strict=True)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.logger.warning(
+                "Unable to resolve artifact storage | error=%s", type(exc).__name__,
+            )
+            return
+
+        retained_paths: set[Path] = set()
+        for reference in retained_references:
+            try:
+                retained_paths.add(self._resolve_file(reference))
+            except ArtifactFileNotFoundError:
+                continue
+
+        for reference in references - retained_references:
+            relative = PureWindowsPath(reference)
+            if (
+                relative.drive or relative.root or not relative.parts
+                or ".." in relative.parts or ":" in reference or "\0" in reference
+            ):
+                self.logger.warning("Skipping unsafe artifact cleanup reference")
+                continue
+
+            try:
+                candidate = root.joinpath(*relative.parts)
+                path = candidate.resolve(strict=True)
+                if path != candidate or not path.is_relative_to(root) or not path.is_file():
+                    self.logger.warning(
+                        "Skipping unsafe artifact cleanup | reference=%r", reference,
+                    )
+                    continue
+
+                if path not in retained_paths:
+                    path.unlink(missing_ok=True)
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError, RuntimeError) as exc:
+                self.logger.warning(
+                    "Unable to remove artifact file | reference=%r | error=%s",
+                    reference,
+                    type(exc).__name__,
+                )

@@ -1,0 +1,90 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: ara_tests
+          POSTGRES_USER: ara_ci
+          POSTGRES_PASSWORD: ara_ci_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ara_ci -d ara_tests"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ARA_TEST_DATABASE_URL: postgresql+asyncpg://ara_ci:ara_ci_test@127.0.0.1:5432/ara_tests
+      OPENAI_API_KEY: unused-ci-openai
+      TAVILY_API_KEY: unused-ci-tavily
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.10'
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install backend dependencies
+        run: uv sync --locked
+      - name: Run backend tests with PostgreSQL
+        run: uv run --locked python -m pytest -ra
+      - name: Run Ruff lint
+        run: uv run --locked ruff check . --ignore E501
+      # Report the existing style backlog without requiring a repository-wide reformat.
+      - name: Report line-length violations
+        continue-on-error: true
+        run: uv run --locked ruff check . --select E501 --output-format github
+      - name: Report formatting differences
+        continue-on-error: true
+        run: uv run --locked ruff format --check --output-format github .
+      - name: Run mypy
+        run: uv run --locked python -m mypy
+      - name: Validate migrations against a clean database
+        env:
+          DATABASE_URL: postgresql+asyncpg://ara_ci:ara_ci_test@127.0.0.1:5432/ara_migrations
+        # Some persistence tests create their schema directly through SQLAlchemy.
+        run: |
+          docker exec "${{ job.services.postgres.id }}" createdb -U ara_ci ara_migrations
+          uv run --locked python -m alembic upgrade head
+          uv run --locked python -m alembic current --check-heads
+          uv run --locked python -m alembic check
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      # setup-node needs pnpm on PATH to locate its cache.
+      - uses: pnpm/action-setup@v6
+        with:
+          version: '12.15.0'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check TypeScript
+        run: pnpm type-check
+      - name: Run frontend tests
+        run: pnpm test
+      - name: Build frontend
+        run: pnpm build

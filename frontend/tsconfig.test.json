@@ -1,12 +1,14 @@
 {
   "extends": "@tsconfig/node22/tsconfig.json",
-  "include": ["tests/**/*.test.ts"],
+  "include": ["env.d.ts", "tests/**/*.test.ts"],
   "compilerOptions": {
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "paths": { "@/*": ["./src/*"] },
     "rootDir": ".",
     "noEmit": false,
     "outDir": "./build/stream-tests",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node"]
   }
 }

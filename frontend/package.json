@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "pnpm type-check && vite build",
     "type-check": "vue-tsc --build",
-    "test": "tsc -p tsconfig.test.json && node --test build/stream-tests/tests/executionStream.test.js",
+    "test": "tsc -p tsconfig.test.json && node --test build/stream-tests/tests/*.test.js",
     "preview": "vite preview"
   },
   "dependencies": {
