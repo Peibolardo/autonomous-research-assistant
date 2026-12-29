@@ -35,7 +35,7 @@ This milestone deliberately sits outside the numbered learning phases. It preser
 | Development-oriented startup | Self-contained deployment images and ordered Compose startup |
 | Existing tests | Regression coverage of new lifecycle and integration behavior |
 
-**Evidence boundary.** The implementation described here was reviewed against the repository's `productization` branch at commit `4b81fad158ea39cc7fb0e7765a5e163142980c4c` (comparison base `06494d3041f9ab413531fa557c5b277c28e690ae`). Source review verifies code and test definitions, not a fresh execution of the suite. Where final P5 evidence is unavailable, the document explicitly distinguishes the intended work and the reviewed snapshot.
+**Evidence boundary.** The implementation described here was reviewed against the repository's `productization` branch at commit `384849c7761b9a758f7e4033c79d61211ff2712b` (comparison base `06494d3041f9ab413531fa557c5b277c28e690ae`). Source review verifies code and test definitions, not a fresh execution of the suite. The final MCP client and GitHub Actions workflow are included in this review; reported test results and observed CI status are distinguished from independently executed checks.
 
 ## P1 — Session and artifact lifecycle
 
@@ -316,21 +316,51 @@ A shared asyncio update lock serializes changes. The service reads the latest da
 flowchart LR
     A[Agent or management endpoint] --> C[MCPClient]
     C --> R[Available server lookup]
-    R -->|Encrypted token| F[Fernet decrypt]
+    R -->|Encrypted token, if configured| F[Fernet decrypt]
+    R -->|No token required| S[HTTP client + MCP session]
     F --> H[Authorization Bearer header]
-    H --> S[HTTP client + MCP session]
-    S --> T[Remote tools/list or tools/call]
-    T --> V[Validate response and normalize errors]
+    H --> S
+    S -->|Yield client only| T[Remote tools/list or tools/call]
+    T -->|Successful remote payload| V[Return tools or result unchanged]
+    T -->|Remote is_error| E[Return empty error result]
     V --> A
+    E --> A
 ```
 
-The client opens a dedicated `httpx2.AsyncClient` and Streamable HTTP MCP session per discovery/call; tools/list follows pagination. It decrypts a selected credential immediately before constructing the header. The original Phase 1.4 connection architecture is retained; there is no connection pool shared across MCP invocations, no OAuth flow, and no refresh-token mechanism.
+The client opens a dedicated `httpx2.AsyncClient` and Streamable HTTP MCP session per discovery/call; tools/list follows pagination using `tools.extend(result.tools)`. It decrypts a selected credential immediately before constructing the header. The original Phase 1.4 connection architecture is retained; there is no connection pool shared across MCP invocations, no OAuth flow, and no refresh-token mechanism.
+
+The final `@asynccontextmanager` method is annotated `_connect(self, server: MCPExternalServer) -> AsyncGenerator[Client]` and yields only the SDK client. Both public methods use `async with self._connect(server) as client`. The temporary tuple-based design that exposed the client alongside credentials to its callers was intentionally reverted. Authentication and transport ownership stay inside the connection context, not in discovery/execution business logic.
+
+```mermaid
+sequenceDiagram
+    participant A as Discovery or tool call
+    participant C as MCPClient._connect
+    participant F as CredentialEncryptionService
+    participant S as External MCP server
+    A->>C: Enter context for available server
+    opt Encrypted credential configured
+        C->>F: Decrypt encrypted token
+        F-->>C: SecretStr
+        C->>C: Build Authorization header
+    end
+    C->>C: Set credential logging scope
+    C->>S: Open HTTP transport and MCP session
+    C-->>A: Yield Client only
+    A->>S: tools/list (paginated) or tools/call
+    S-->>A: Remote result
+    A->>A: Extend tools or return result; sanitize remote errors
+    A->>C: Exit context
+    C->>S: Close session and HTTP client
+    C->>C: Reset logging scope
+```
+
+Connection failures follow the sanitized error path described below; successful responses are not scanned for credentials.
 
 A `ContextVar[bool]`, `mcp_credentials_in_use`, marks authenticated outbound operation context. Unlike a global Boolean, context variables are scoped to execution context and are propagated into child asyncio tasks by context copying. `set()` returns a token restoring the previous value; `reset()` is called in finally so subsequent work does not inherit the flag accidentally. The installed logging filter suppresses selected SDK/transport records during authenticated sessions, preserving application messages and unauthenticated diagnostics. It is targeted filtering, not automatic redaction of all logs in all libraries.
 
 Known MCP/HTTP/OS communication errors are translated to sanitized `ToolExecutionError` rather than forwarding arbitrary provider messages. Nested asynchronous exceptions are matched via `except*`; unmatched failures are not indiscriminately swallowed. Management adds a 10-second bound to remote listing and translates expected failures into user-facing errors.
 
-**Important reconciliation with the original brief:** the reviewed code *does* implement a narrow payload safeguard (`MCPClient._check_payload`). Authenticated tool definitions and successful results are serialized and checked for the active plaintext token and ciphertext in JSON-escaped form. A match fails closed. Remote `is_error=True` results are replaced with a generic empty error result. This is not a general secret scanner: transformed or encoded values, unrelated secrets, arbitrary tool arguments and malicious semantic instructions are outside its scope. Broader credential redaction and prompt-injection/secret scanning are deferred. The code also distinguishes credential decryption errors from remote transport failures. No claim is made that every sensitive datum in arbitrary external content is detected.
+**Security boundary — response scanning is deferred.** The temporary `MCPClient._check_payload()` helper and credential scanning of successful discovery and execution payloads were removed. The final client returns successful tool definitions and call results without checking them for plaintext credentials or ciphertext. Remote `is_error=True` results are replaced with `CallToolResult(content=[], is_error=True)`, preventing propagation of raw remote error content. Credential decryption errors remain distinct from transport failures. Neither error sanitization nor scoped logging validates successful provider content: a remote tool description, schema or successful result could echo sensitive data and reach model context, inspection responses or downstream consumers. Credential-response scanning for discovery and execution (including tests proving rejection or redaction before any downstream exposure) is a deferred security requirement **before public deployment**, alongside broader secret handling and prompt-injection protections. The current design does not guarantee credential-free successful remote payloads.
 
 ### 14. How the agent still discovers tools
 
@@ -484,12 +514,12 @@ The snapshot contains regression tests for the newly introduced behaviors. The f
 | `backend/tests/test_session_deletion.py` | Cascade and commit before file cleanup, rollback preserving files, unsafe/shared path handling, queued run rechecks session, coordination with summary, cancellation |
 | `backend/tests/test_session_memory.py` | Latest summary, preservation on failure, token limits, same-session serialization |
 | `backend/tests/test_mcp_management.py` | Invalid key/token, startup validation, encrypted persistence/reload, enablement, discovery-only connectivity, disabling discovered tools, rollback, cancelled update |
-| `backend/tests/test_mcp_client.py` | Registry filtering, pagination, owned connections, sanitized transport/nested errors, payload credential protection |
+| `backend/tests/test_mcp_client.py` | Registry filtering, pagination, owned connections, sanitized transport/nested errors, remote-error sanitization, invalid ciphertext; successful discovery/execution credential checks are strict expected failures |
 | `backend/tests/test_mcp_tools.py` | Private discovery metadata, idempotent registration, tool normalization, argument validation, truncation and run isolation |
 | `backend/tests/test_history_api.py` | History, invalid IDs, safe artifact download |
 | `frontend/tests/productization.test.ts` | Eight tests covering delete behavior, SSE preservation, catalog caching, actions, labels and closed initial controls |
 
-The developer reported that the production startup was manually tested and working. The repository confirms the root environment template and standardized startup guide. Exact local regression totals and a successful CI run were not available in the evidence reviewed at this commit. No test counts or green CI badge are asserted here.
+The developer reported that the production startup was manually tested and working. The repository confirms the root environment template and standardized startup guide. The focused MCP client run reported by the developer was **11 passed, 2 xfailed** (`uv run python -m pytest tests/test_mcp_client.py`). The two strict expected failures correspond to deferred credential-response scanning: successful discovery returning a credential-bearing definition and successful execution returning credential-bearing content. Remote-error sanitization and invalid-ciphertext rejection remain ordinary passing cases. A strict xfail is an acknowledged unmet security requirement, not evidence that the check is implemented; an unexpected pass would fail the suite until the marker is revisited. No independent full-suite run was performed for this documentation review.
 
 ### 20. Regression commands and CI evidence
 
@@ -513,7 +543,31 @@ pnpm build
 
 These are existing development commands. On Windows, invoking Python modules avoids the previously encountered standalone launcher restrictions. Ruff formatting is a separate check, not implied by lint acceptance.
 
-The P5 brief includes a GitHub Actions workflow and README updates. The reviewed comparison did not show a new workflow file or final productization README section; the README retains prior local development commands and documents encryption key setup, while the production initializer supplies Docker instructions. A final P5 commit/PR or Actions run would be needed to confirm exact implemented workflow triggers, jobs and checks. This document intentionally does not invent CI YAML or a successful result.
+The final commit adds [`.github/workflows/ci.yml`](https://github.com/Peibolardo/autonomous-research-assistant/blob/384849c7761b9a758f7e4033c79d61211ff2712b/.github/workflows/ci.yml). CI runs on pushes and pull requests with read-only repository contents permission. Backend and frontend validate independently on Ubuntu runners.
+
+| Job | Required checks and setup |
+| --- | --- |
+| Backend | Python 3.13, uv 0.13.10 with lockfile caching, `uv sync --locked`; PostgreSQL 17 service with readiness check and test-only database/provider settings; `pytest -ra`; Ruff lint excluding E501; mypy; Alembic upgrade, current-head verification and schema drift check on a separate clean database |
+| Backend (advisory) | Line-length E501 and Ruff formatting diagnostics are `continue-on-error: true`, reporting the existing style backlog without forcing a repository-wide reformat or removing the developer's indentation/comments |
+| Frontend | pnpm 12.15.0, Node 24, pnpm lockfile cache; frozen dependency installation, TypeScript checking, tests and production build |
+
+The separate migration database matters because persistence tests can create schema directly through SQLAlchemy; passing those tests alone does not demonstrate that the Alembic history can reproduce the schema. CI uses test-only values rather than live provider credentials. It validates source, tests and migrations; it does not deploy to AWS or run the entire production Compose stack.
+
+The README now identifies Productization I as complete, links the workflow and documentation, and gives streamlined local deployment instructions. The updated root application initializer records the required environment, startup, migration exit status, shutdown and rebuild commands.
+
+**CI evidence:** the first [push-triggered CI run](https://github.com/Peibolardo/autonomous-research-assistant/actions/runs/52419263410) was observed for the reviewed commit. Its final status is recorded below; this is separate from the developer-reported focused MCP test result.
+
+| Check in CI run #1 | Observed outcome |
+| --- | --- |
+| Backend dependency setup and PostgreSQL | Passed |
+| Backend pytest | **328 passed, 2 xfailed** |
+| Required Ruff lint | Failed: one fixable I001 (import block layout), in `backend/app/mcp/client/MCPClient.py:1:1` |
+| Advisory line length and format | Skipped after required lint failure |
+| mypy and clean-database migration validation | Skipped after required lint failure |
+| Frontend dependency installation, type-check, tests and build | Passed |
+| Overall workflow | Failed (backend lint) |
+
+The Ruff diagnostic points to a surplus blank line following the import block, not to the deferred credential-response tests or an agent logic failure. A narrowly scoped `uv run --locked ruff check app/mcp/client/MCPClient.py --select I001 --fix` from backend/ would address that reported import layout; rerun CI afterward. No application changes were made as part of this documentation review, and skipped checks are not reported as passing.
 
 A portfolio release checklist should verify:
 - Backend and frontend regression commands complete; record counts and exit status.
@@ -534,9 +588,9 @@ A portfolio release checklist should verify:
 | AWS deployment | Learn repeatable local deployment first; infrastructure and IAM design later |
 | Distributed locking | One process is enough for the current design; multi-replica mutations require a new coordination strategy |
 | S3 artifact storage | Local named volume solves current deployment needs; PKB-style object storage is future integration |
-| General secret scanning and OAuth | Keep on-demand MCP client design; broader protections and token lifecycle remain separate work |
+| Credential-response scanning, broader secret scanning and OAuth | Keep on-demand MCP client design; successful discovery and execution payload scanning is deferred and required before public deployment; broader protections and token lifecycle remain separate work |
 
-**Security boundary:** the production Compose stack is intended for local deployment. Binding Nginx to loopback is useful but does not implement application authentication, HTTPS, ownership checks, safe public demo quotas, remote tool permission governance or multi-tenant isolation. A public reverse proxy or cloud firewall change must not be treated as sufficient to make it suitable for internet exposure. MCP tokens can grant consequential upstream capabilities; use narrowly scoped credentials and never rely on the model as the sole authorization boundary.
+**Security boundary:** the production Compose stack is intended for local deployment. Binding Nginx to loopback is useful but does not implement application authentication, HTTPS, ownership checks, safe public demo quotas, remote tool permission governance or multi-tenant isolation. A public reverse proxy or cloud firewall change must not be treated as sufficient to make it suitable for internet exposure. MCP tokens can grant consequential upstream capabilities; use narrowly scoped credentials and never rely on the model as the sole authorization boundary. Successful remote discovery and execution payloads must be protected against credential exposure before public deployment; the two strict xfails explicitly track that gap.
 
 ## Conclusion — bridge to Phase 2.1
 
@@ -546,4 +600,4 @@ LangGraph can become a new orchestration representation over these foundations. 
 
 ### Source map
 
-Repository: [Peibolardo/autonomous-research-assistant](https://github.com/Peibolardo/autonomous-research-assistant/tree/4b81fad158ea39cc7fb0e7765a5e163142980c4c). Primary implementation files: `backend/app/infraestructure/SessionOperationManager.py`, `CredentialEncryptionService.py`, `backend/app/services/{AgentService,SessionService,ArtifactService,MCPManagementService}.py`, `backend/app/mcp/client/`, `backend/app/core/{lifespan,lifespan_helper,logging}.py`, management and session routers, P4 Docker files, and listed test files. All diagrams are explanatory representations of the reviewed implementation.
+Repository: [Peibolardo/autonomous-research-assistant](https://github.com/Peibolardo/autonomous-research-assistant/tree/384849c7761b9a758f7e4033c79d61211ff2712b). Primary implementation files: `backend/app/infraestructure/SessionOperationManager.py`, `CredentialEncryptionService.py`, `backend/app/services/{AgentService,SessionService,ArtifactService,MCPManagementService}.py`, `backend/app/mcp/client/`, `backend/app/core/{lifespan,lifespan_helper,logging}.py`, management and session routers, P4 Docker files, and listed test files. All diagrams are explanatory representations of the reviewed implementation.

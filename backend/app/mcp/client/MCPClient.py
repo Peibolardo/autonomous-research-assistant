@@ -14,7 +14,6 @@ from app.infraestructure.CredentialEncryptionService import CredentialEncryption
 from app.mcp.client.MCPExternalServer import MCPExternalServer
 from app.mcp.client.MCPServerRegistry import MCPServerRegistry
 
-
 """
 Discover and call tools on external MCP servers configured in the registry.
 """
