@@ -295,17 +295,17 @@ validation, limitations, and lessons learned.
 
 **Level 1 — Single Agent: Completed**
 
-**Productization I: Completed**
-
-**v2.1 — LangGraph Fundamentals** *(in progress)*
- 
 - ✅ v1.1 complete — Connect the model to Python tools | Tool definitions and function calling, parameter schemas, execution and result handling, error cases, and controlled tool access.
 - ✅ v1.2 complete — Build the agent execution cycle | Model/tool iteration, action and observation handling, completion decisions, iteration limits, and stopping safely.
 - ✅ v1.3 complete — Give a run useful context over time | Execution state, conversation context, persistence, and the distinction between short-lived context and longer-term memory.
 - ✅ v1.3.5 complete — Frontend development, real-time SSE integration, execution visualization, artifact rendering, LLM-as-a-judge, structured evaluation, feedback-driven self-correction, quality-based termination and tool output protection.
 - ✅ v1.4 complete — Expose and consume tools through a standardized protocol | MCP architecture, JSON-RPC, server and client development, tool discovery, remote tool execution, transport mechanisms, and integration of external tools into the agent.
-- 🔄 v2.1 in progress — Represent execution as a graph | Nodes and edges, shared state, StateGraph, and conditional routing. |
 
+**Productization I: Completed**
+
+**v2.1 — LangGraph Fundamentals** *(in progress)*
+ 
+- 🔄 v2.1 in progress — Represent execution as a graph | Nodes and edges, shared state, StateGraph, and conditional routing. |
 
 ---
 
