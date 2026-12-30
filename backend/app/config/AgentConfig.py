@@ -48,7 +48,6 @@ class AgentConfig(BaseSettings):
     execution_summary_max_output_tokens: int = 3000
     context_compression_threshold: int = 10000
     recent_iterations_to_preserve: int = Field(default=1, ge=0)
-    recent_context_token_budget: int = Field(default=6000, ge=0)
     max_context_compressions: int = 3
 
     # Session summary and artifact context limits
