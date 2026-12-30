@@ -16,3 +16,5 @@ class SynthesisResult(BaseModel):
     title: str | None
 
     content: str
+
+    summary: str | None

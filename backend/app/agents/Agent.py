@@ -632,7 +632,10 @@ class Agent:
         if (synthesis_result.deliverable_type == "document" and not state.research.generated_document_ids):
             artifact_generated = await self._generate_synthesis_artifact(state, synthesis_result, tool_batch_executor, publisher)
 
-            if not artifact_generated:
+            if artifact_generated:
+                final_content = (synthesis_result.summary or "The research report has been generated successfully.")
+
+            else:
                 final_content += (
                     "\n\nThe report could not be saved as a document. "
                     "Its content is provided above."
@@ -999,6 +1002,10 @@ class Agent:
             "If a direct conversational answer is more appropriate, "
             "return it without generating an artifact.\n"
             "Do not generate duplicate documents unless a revision is necessary.\n"
+            "When a document has been successfully generated, "
+            "provide a concise summary of its findings in your final response. "
+            "Do not reproduce the complete document in the conversation. "
+            "If document generation fails, provide the available findings directly.\n"
         )
 
     """
