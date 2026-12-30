@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai.types.responses import Response, ResponseFunctionToolCall, ResponseOutputMessage
-from stream_support import done_payload, execute_batch
+from stream_support import done_payload, execute_batch, synthesis_response
 
 from app.dto.events.OperationContext import OperationContext
 from app.dto.metrics.TimeDistribution import TimeDistribution
@@ -198,7 +198,7 @@ def test_synthesis_serializes_accumulated_wall_time_and_ordered_tool_metrics(
     app = agent_client.app
     assert isinstance(app, FastAPI)
     monkeypatch.setattr(app.state.agent_config, "max_identical_tool_calls", 1)
-    monkeypatch.setattr(app.state.agent_config, "max_tool_calls", 4)
+    monkeypatch.setattr(app.state.agent_config, "max_tool_calls", 5)
     monkeypatch.setattr(
         "app.agents.Agent.perf_counter",
         Mock(side_effect=[0.0, 0.5, 3.0, 5.0, 5.25, 5.5, 8.0, 9.5, 9.75, 14.0]),
@@ -255,7 +255,7 @@ def test_synthesis_serializes_accumulated_wall_time_and_ordered_tool_metrics(
         completed_response.model_copy(update={"output": calls[:3]}),
         completed_response.model_copy(update={"output": [evaluation_output], "usage": None}),
         completed_response.model_copy(update={"output": calls[3:]}),
-        completed_response,
+        synthesis_response(completed_response),
     ]
 
     response = agent_client.post("/agent/run", json={"message": "Run the report."})

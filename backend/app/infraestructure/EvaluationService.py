@@ -48,9 +48,7 @@ class EvaluationService:
     Evaluate the bounded report context and return the parsed result with provider metadata.
     Return None when the context cannot fit, or a response without a result if validation fails.
     """
-    async def evaluate_research_result(
-        self, evaluation_context: EvaluationContext,
-    ) -> tuple[EvaluationResult | None, LLMResponse] | None:
+    async def evaluate_research_result(self, evaluation_context: EvaluationContext, remaining_budget: int) -> tuple[EvaluationResult | None, LLMResponse] | None:
 
         capabilities = ModelCapabilitiesRegistry().get_model_capabilities(self.model_config.model)
 
@@ -60,12 +58,14 @@ class EvaluationService:
                     capabilities.max_output_tokens,
                 )
 
-        input_budget = capabilities.context_window - output_tokens - self.agent_config.input_safety_margin
+        # Respect both the model context window and the remaining execution budget.
+        input_budget = (min(capabilities.context_window, remaining_budget) - output_tokens - self.agent_config.input_safety_margin)
 
         if output_tokens <= 0 or input_budget <= 0:
             return None
 
         evaluation_input = self._build_evaluation_input(evaluation_context, input_budget)
+
         if evaluation_input is None:
             return None
 
@@ -82,8 +82,18 @@ class EvaluationService:
                     "strict": True,
                 }
             )
-        
+
+        # Verify the final serialized input and structured response schema.
+        estimated_input_tokens = self.estimator.estimate_request_tokens(self.EVALUATION_PROMPT, evaluation_input, [])
+
+        estimated_input_tokens += self.estimator.count_tokens(EvaluationResult.model_json_schema())
+
+        if estimated_input_tokens > input_budget:
+            return None
+
+        # Call the LLM to evaluate
         response = await self.llm_client.generate(request)
+
         if response.status != "completed" or response.tool_calls:
             return None, response
 

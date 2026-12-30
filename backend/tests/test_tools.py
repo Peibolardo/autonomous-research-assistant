@@ -206,6 +206,8 @@ def test_valid_execution(registry: ToolRegistry, tool_estimator: TokenEstimator)
     assert result.execution_time is not None and result.execution_time >= 0
     assert result == ToolResult(
         call_id="call-1", name="batch", success=True, output="aa-b",
+        original_output_tokens=tool_estimator.count_tokens("aa-b"),
+        output_tokens=tool_estimator.count_tokens("aa-b"),
         execution_time=result.execution_time,
     )
 

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from httpx2 import ASGITransport, AsyncClient
 from mcp.types import CallToolResult, ImageContent, TextContent, Tool
 from openai.types.responses import Response, ResponseFunctionToolCall
-from stream_support import done_payload
+from stream_support import done_payload, synthesis_response
 
 from app.dto.tools.ToolCall import ToolCall
 from app.infraestructure.CredentialEncryptionService import CredentialEncryptionService
@@ -241,7 +241,7 @@ def test_concurrent_agent_runs_discover_and_execute_independent_remote_tools(
                 function_call("calculator", '{"expression":"2+2"}', "native"),
             ]
         else:
-            return completed_response
+            return synthesis_response(completed_response)
         return completed_response.model_copy(update={"output": calls})
 
     create_response.side_effect = generate

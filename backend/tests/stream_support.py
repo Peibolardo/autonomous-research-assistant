@@ -2,8 +2,11 @@ import json
 from typing import Any
 
 from httpx2 import Response
+from openai.types.responses import Response as OpenAIResponse
+from openai.types.responses import ResponseOutputMessage
 
 from app.dto.agents.AgentResponse import AgentResponse
+from app.dto.llms.SynthesisResult import SynthesisResult
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.enums.AgentStatus import AgentStatus
@@ -25,6 +28,20 @@ def stream_events(response: Response) -> list[dict[str, Any]]:
     assert events[0]["type"] == "metadata"
     assert all(event["execution_id"] == events[0]["execution_id"] for event in events)
     return events
+
+
+def synthesis_response(
+    response: OpenAIResponse, result: SynthesisResult | None = None,
+) -> OpenAIResponse:
+    """Return a provider completion containing the structured synthesis payload."""
+    result = result or SynthesisResult(
+        deliverable_type="response", title=None, content="Test answer", summary=None,
+    )
+    message = ResponseOutputMessage.model_validate({
+        "id": "msg_synthesis", "type": "message", "role": "assistant", "status": "completed",
+        "content": [{"type": "output_text", "text": result.model_dump_json(), "annotations": []}],
+    })
+    return response.model_copy(update={"output": [message]})
 
 
 def answer(status: AgentStatus = AgentStatus.COMPLETED) -> AgentResponse:

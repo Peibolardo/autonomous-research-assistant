@@ -17,9 +17,4 @@ class ToolBatch(BaseModel):
         default_factory=dict
     )
 
-    """
-    Return whether a repeated call was blocked in this batch.
-    """
-    @property
-    def repetition_detected(self) -> bool:
-        return bool(self.rejected_results)
+    repetition_detected: bool = False

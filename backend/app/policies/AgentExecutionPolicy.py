@@ -51,12 +51,7 @@ class AgentExecutionPolicy:
     """
     Check the repetition limit using completed attempts and calls admitted in this batch.
     """
-    def exceeds_repetition_limit(
-        self,
-        state: ExecutionState,
-        fingerprint: str,
-        admitted_calls: int = 0,
-    ) -> bool:
+    def exceeds_repetition_limit(self, state: ExecutionState, fingerprint: str, admitted_calls: int = 0) -> bool:
 
         return (
             state.get_tool_call_count(fingerprint) + admitted_calls
@@ -106,13 +101,61 @@ class AgentExecutionPolicy:
         )
 
     """
-    Check whether the unsummarized context meets the threshold and a compression attempt remains.
+    Allow compression when unsummarized context exists and an attempt remains.
+    Consider both the configured size threshold and pressure on the next output allocation.
     """
-    def should_summary_context(self, state: ExecutionState, unsummarized_tokens: int) -> bool:
+    def should_summary_context(self, state: ExecutionState, unsummarized_tokens: int, budget_pressure: bool = False) -> bool:
 
         return (
-            unsummarized_tokens
-            >= self.config.context_compression_threshold
-            and state.context_compressions
-            < self.config.max_context_compressions
+            unsummarized_tokens > 0
+            and state.context_compressions < self.config.max_context_compressions
+            and (
+                unsummarized_tokens >= self.config.context_compression_threshold
+                or budget_pressure
+            )
         )
+
+    def get_remaining_tool_calls(self, state: ExecutionState,) -> int:
+
+        return max(0, self.config.max_tool_calls - state.tool_calls_count)
+
+    """
+    Cap the next research batch by both the iteration allowance and the remaining run allowance.
+    """
+    def get_available_iteration_tool_calls(self, state: ExecutionState,) -> int:
+
+        return min(self.config.max_tool_calls_per_iteration, self.get_remaining_tool_calls(state))
+
+    """
+    Distribute the batch output budget according to actual tool
+    result sizes, reallocating unused capacity to larger results.
+    """
+    def allocate_tool_output_budget(self, output_sizes: dict[str, int],) -> dict[str, int]:
+
+        remaining_budget = self.config.max_tool_batch_output_tokens
+        remaining_tools = len(output_sizes)
+
+        allocations: dict[str, int] = {}
+
+        # Allocate smaller outputs first to redistribute unused capacity.
+        ordered_outputs = sorted(
+            output_sizes.items(),
+            key=lambda item: item[1],
+        )
+
+        for call_id, output_tokens in ordered_outputs:
+
+            available_tokens = remaining_budget // remaining_tools
+
+            allocated_tokens = min(
+                output_tokens,
+                available_tokens,
+                self.config.max_tool_output_tokens,
+            )
+
+            allocations[call_id] = allocated_tokens
+
+            remaining_budget -= allocated_tokens
+            remaining_tools -= 1
+
+        return allocations

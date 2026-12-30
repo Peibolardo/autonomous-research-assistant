@@ -54,9 +54,7 @@ class ResearchState(BaseModel):
         self.execution_history.extend(items)
 
         while len(self.recent_iterations) > recent_iterations_to_preserve:
-
-            oldest_iteration = self.recent_iterations.pop(0)
-            self.unsummarized_items.extend(oldest_iteration)
+            self.release_oldest_iteration()
 
     """
     Assemble the original request, summary, and remaining research in order.
@@ -164,3 +162,12 @@ class ResearchState(BaseModel):
             items.extend(iteration_items)
 
         return items
+
+    """
+    Move the oldest protected research iteration into the context eligible for compression.
+    """
+    def release_oldest_iteration(self) -> None:
+
+        if self.recent_iterations:
+            oldest_iteration = self.recent_iterations.pop(0)
+            self.unsummarized_items.extend(oldest_iteration)

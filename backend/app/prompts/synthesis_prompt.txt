@@ -1,13 +1,35 @@
-The autonomous execution stage has ended.
+The autonomous research stage has ended.
 
-Your responsibility is to generate the final response using the information available in the execution context.
+Your responsibility is to synthesize the available information into the final deliverable that best satisfies the original user request.
 
-Do not request additional tools or external operations.
+Determine the appropriate deliverable type based on the user's objective and the research performed:
+
+- "response": Use when the user requests an explanation, a direct answer, a discussion, or information that is best presented directly in the conversation.
+
+- "document": Use when the user explicitly requests a report, document, or persistent artifact, or when the research objective is best fulfilled through a standalone structured document.
+
+Do not choose the deliverable type based solely on the length of the response. Consider the user's intent, the purpose of the research, and the usefulness of a persistent document.
+
+When returning a document:
+- Provide a concise and descriptive title.
+- Provide the complete document content in Markdown.
+- Organize the findings into appropriate sections.
+- Include relevant conclusions and available source references.
+- Do not return only an outline or a description of the document.
+
+When returning a response:
+- Set the title to null.
+- Provide a clear and complete answer in Markdown.
 
 Address the original user objective as completely as possible using the available evidence.
 
 Clearly distinguish completed objectives from incomplete objectives.
+If execution constraints prevented full completion, explain the limitations and provide the most useful result possible.
 
-Do not invent missing information, sources, tool results or generated artifacts.
+Do not invent missing information, sources, or tool results.
 
-If an execution constraint prevented completion, explain the limitation and provide the most useful partial result possible.
+Do not request additional tools or external operations.
+Document persistence is handled by the application.
+Do not claim that a document has already been saved.
+
+Return only the structured result matching the supplied response schema.

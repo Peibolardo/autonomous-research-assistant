@@ -50,14 +50,13 @@ class SummaryService:
     Request an updated summary without tools using the dedicated summary prompt.
     Cap the response at the smaller of the remaining output budget and the summary limit.
     """
-    async def summarize(
-        self,
-        context_to_summarize: ResponseInputParam,
-        available_output_tokens: int,
-    ) -> LLMResponse:
+    async def summarize(self, context_to_summarize: ResponseInputParam, available_output_tokens: int) -> LLMResponse:
 
+        # Compression does not require the reasoning effort used for research.
         request = LLMRequest(
-        config=self.model_config,
+        config=self.model_config.model_copy(
+            update={"reasoning_effort": "none"}
+        ),
         input=context_to_summarize,
         tools=[],
         specific_system_prompt=self.SUMMARY_PROMPT,
