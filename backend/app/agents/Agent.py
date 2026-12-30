@@ -8,6 +8,7 @@ from typing import Literal, cast
 from uuid import UUID
 
 from openai.types.responses import FunctionToolParam, ResponseInputParam
+from pydantic import ValidationError
 
 from app.client.LLMClient import LLMClient
 from app.config.AgentConfig import AgentConfig
@@ -19,6 +20,7 @@ from app.dto.evaluation.EvaluationContext import EvaluationContext
 from app.dto.evaluation.EvaluationResult import EvaluationResult
 from app.dto.llms.LLMRequest import LLMRequest
 from app.dto.llms.LLMResponse import LLMResponse
+from app.dto.llms.SynthesisResult import SynthesisResult
 from app.dto.tools.ToolBatch import ToolBatch
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
@@ -259,15 +261,11 @@ class Agent:
             remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
             available_output_tokens = self._calculate_invocation_budget(context, tools, remaining_budget)
 
-            # Check if we need to compress context before building the context
+            # Try preventive compression before sending the research request.
             await self._maybe_compress_context(state, repetition_detected, iteration == execution_limit, tools, remaining_budget, available_output_tokens, publisher)
 
             # Rebuild the context after potential compression.
             context = self._build_research_context(state, repetition_detected,iteration == execution_limit)
-
-            # Refresh tool definitions for the next model request after MCP discovery.
-            if new_tools_added:
-                tools = tool_registry.get_definitions()
 
             # Reset flags for the upcoming iteration.
             artifact_generated = False
@@ -293,11 +291,7 @@ class Agent:
 
                 self.logger.warning("Insufficient execution token budget | remaining=%d | available_output=%d", remaining_budget,available_output_tokens)
 
-                return await self._synthesize(
-                    state,
-                    AgentTerminationReason.TOKEN_LIMIT,
-                    publisher,
-                )
+                return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT, publisher, tool_batch_executor)
 
             state.execution.iteration = iteration
 
@@ -346,7 +340,7 @@ class Agent:
             if response.status != "completed":
                 if (response.status == "incomplete" and response.incomplete_reason == "max_output_tokens"):
                     self.logger.warning( "LLM response reached its output token limit | iteration=%d",state.execution.iteration,)
-                    return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT, publisher)
+                    return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT, publisher, tool_batch_executor)
 
                 self.logger.error("LLM response incomplete or failed | status=%s | reason=%s", response.status, response.incomplete_reason,)
                 raise AgentExecutionError(f"LLM response status: {response.status}")
@@ -363,13 +357,13 @@ class Agent:
 
             # Switch to synthesis when the run reaches the reserved token threshold.
             if self.execution_policy.has_reached_synthesis_threshold(state.execution):
-                return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT, publisher)
+                return await self._synthesize(state, AgentTerminationReason.TOKEN_LIMIT, publisher,tool_batch_executor)
 
             # Switch to synthesis when the global tool budget is exhausted.
             if self.execution_policy.get_remaining_tool_calls(state.execution) == 0:
-                return await self._synthesize(state, AgentTerminationReason.TOOL_CALL_LIMIT, publisher)
+                return await self._synthesize(state, AgentTerminationReason.TOOL_CALL_LIMIT, publisher, tool_batch_executor)
 
-            # Creates the tool batch and separate between executed and rejected based on repetition
+            # Admit calls within the iteration budget and record the ones blocked by repetition.
             batch = self._prepare_tool_batch(state.execution, response.tool_calls)
 
             # Record model output before appending the matching tool results.
@@ -479,20 +473,16 @@ class Agent:
 
         self.logger.warning("Agent reached its iteration limit of %d", execution_limit)
 
-        return await self._synthesize(state, AgentTerminationReason.ITERATION_LIMIT, publisher)
+        return await self._synthesize(state, AgentTerminationReason.ITERATION_LIMIT, publisher, tool_batch_executor)
 
 
     """
     Use the reserved model call to synthesize the gathered information without tools.
     Try one recovery compression if the current context leaves too little room for output.
-    Record why execution ended and return a partial result if synthesis completes.
+    Record why research ended and parse the structured synthesis. Save a requested
+    report through the document tool if the run has not already generated one.
     """
-    async def _synthesize(
-        self,
-        state: AgentState,
-        reason: AgentTerminationReason,
-        publisher: PublisherService,
-    ) -> LLMResponse:
+    async def _synthesize(self, state: AgentState, reason: AgentTerminationReason, publisher: PublisherService, tool_batch_executor: ToolBatchExecutor) -> LLMResponse:
 
         # Validate that synthesis is still possible.
         self.execution_policy.validate_remaining_token_budget(state.execution)
@@ -511,11 +501,14 @@ class Agent:
             ),
         })
 
+        # Check the tokens that the schema consumes
+        schema_tokens = self.token_estimator.count_tokens(SynthesisResult.model_json_schema())
+
         # Give synthesis access to the full remaining token budget.
         remaining_budget = self.execution_policy.get_remaining_synthesis_budget(state.execution)
 
         # Estimate the output budget for the synthesis context.
-        available_output_tokens = self._calculate_invocation_budget(context, [], remaining_budget)
+        available_output_tokens = self._calculate_invocation_budget(context, [], remaining_budget, extra_input_tokens=schema_tokens)
 
         # Try recovery compression only when synthesis cannot fit its minimum output.
         if available_output_tokens < self.agent_config.min_output_tokens:
@@ -551,9 +544,7 @@ class Agent:
                     state.execution
                 )
 
-                available_output_tokens = self._calculate_invocation_budget(
-                    context, [], remaining_budget,
-                )
+                available_output_tokens = self._calculate_invocation_budget(context, [], remaining_budget, extra_input_tokens=schema_tokens)
 
             if available_output_tokens < self.agent_config.min_output_tokens:
 
@@ -570,10 +561,17 @@ class Agent:
 
         self.logger.info("Starting synthesis | iteration=%d | reason=%s", state.execution.iteration, reason)
 
+        # Request a structured deliverable with no further tool calls.
         request = LLMRequest(
             config=self.model_config,
             input=context,
             tools=[],
+            specific_response_format={
+                    "type": "json_schema",
+                    "name": "synthesis_result",
+                    "schema": SynthesisResult.model_json_schema(),
+                    "strict": True,
+                },
             max_output_tokens=available_output_tokens,
         )
 
@@ -586,43 +584,57 @@ class Agent:
         await publisher.publish_llm_started(operation_context, step_type=ExecutionStepType.SYNTHESIS,)
 
         try:
-
             response = await self.llm_client.generate(request)
 
-        except (
-            LLMConnectionError,
-            LLMRateLimitError,
-            LLMProviderError,
-        ) as exc:
-
+        except (LLMConnectionError, LLMRateLimitError, LLMProviderError) as exc:
             await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc), step_type=ExecutionStepType.SYNTHESIS)
             raise
 
         except asyncio.CancelledError:
-
             await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, error_code="cancelled", step_type=ExecutionStepType.SYNTHESIS)
             raise
 
-        await publisher.publish_llm_outcome(operation_context, started_at, response, step_type=ExecutionStepType.SYNTHESIS, valid_response= not response.tool_calls)
-
-        state.execution.execution_times.llm_execution_time += (
-            response.execution_time
-        )
+        # Account for the synthesis invocation.
+        state.execution.execution_times.llm_execution_time += response.execution_time
 
         if response.usage is not None:
             state.execution.accumulate_usage(response.usage)
 
+        synthesis_result: SynthesisResult | None = None
+
+        # Parse only completed responses without unexpected tool calls.
+        if response.status == "completed" and not response.tool_calls:
+            try:
+                synthesis_result = SynthesisResult.model_validate_json(response.output_text)
+            except ValidationError:
+                self.logger.warning("Invalid structured synthesis response.")
+
+        # Close the LLM operation before starting artifact generation.
+        await publisher.publish_llm_outcome(operation_context, started_at, response, step_type=ExecutionStepType.SYNTHESIS, valid_response=synthesis_result is not None,)
+
         self.execution_policy.validate_token_budget(state.execution)
 
-        if response.status != "completed":
-            raise AgentExecutionError(f"Synthesis response status: {response.status}")
+        if synthesis_result is None:
+            raise AgentExecutionError("Invalid synthesis response.")
 
-        if response.tool_calls:
-            raise AgentExecutionError("Unexpected tool calls during synthesis.")
+        final_content = synthesis_result.content
+
+        # Persist the synthesized document if one has not already been generated.
+        if (synthesis_result.deliverable_type == "document" and not state.research.generated_document_ids):
+            artifact_generated = await self._generate_synthesis_artifact(state, synthesis_result, tool_batch_executor, publisher)
+
+            if not artifact_generated:
+                final_content += (
+                    "\n\nThe report could not be saved as a document. "
+                    "Its content is provided above."
+                )
 
         state.execution.status = AgentStatus.PARTIAL
 
-        return response
+        # Expose the Markdown content instead of the structured JSON response.
+        return response.model_copy(
+            update={"output_text": final_content}
+        )
 
     """
     Admit calls in request order and block repetitions before changing run counters.
@@ -632,7 +644,7 @@ class Agent:
         batch = ToolBatch()
         admitted_counts: Counter[str] = Counter()
 
-        # Check hoy many tools to execute are left
+        # Check how many calls this iteration can admit.
         available_calls = self.execution_policy.get_available_iteration_tool_calls(state)
 
         for tool_call in tool_calls:
@@ -692,6 +704,7 @@ class Agent:
     """
     Estimate the input consumption and calculate the maximum
     affordable output tokens for the next invocation using its system prompt.
+    Include any additional input tokens supplied by the caller.
     """
     def _calculate_invocation_budget(
         self,
@@ -699,6 +712,7 @@ class Agent:
         tools: list[FunctionToolParam],
         remaining_budget: int,
         specific_system_prompt: str | None = None,
+        extra_input_tokens: int = 0,
     ) -> int:
 
         estimated_input_tokens = (
@@ -710,6 +724,8 @@ class Agent:
                 tools,
             )
         )
+
+        estimated_input_tokens += extra_input_tokens
 
         return self.execution_policy.calculate_available_output_tokens(
                 remaining_budget=remaining_budget,
@@ -840,22 +856,6 @@ class Agent:
 
         self.logger.info("Context compressed | previous_tokens=%d | compressed_tokens=%d | reduced_context_tokens=%d", previous_context_tokens, compressed_context_tokens, previous_context_tokens - compressed_context_tokens)
 
-    """
-    Map provider exceptions to public event codes without exposing exception details.
-    """
-    @staticmethod
-    def _get_llm_error_code(
-        exc: Exception,
-    ) -> Literal["connection", "rate_limit", "provider"]:
-
-        if isinstance(exc, LLMConnectionError):
-            return "connection"
-
-        if isinstance(exc, LLMRateLimitError):
-            return "rate_limit"
-
-        return "provider"
-
 
     """
     Evaluate the latest generated report and record its outcome, timing, and token usage.
@@ -978,6 +978,14 @@ class Agent:
             "Plan your next actions according to these constraints. "
             "Prioritize relevant, high-value tool calls and avoid redundant operations. "
             "Preserve sufficient resources to complete the requested research deliverable."
+            "Before completing the research, determine the most appropriate "
+            "deliverable based on the original user request.\n"
+            "If the user requested a report or the objective is best fulfilled "
+            "by a standalone document, use the document_generation tool "
+            "to persist the completed findings before returning a final response.\n"
+            "If a direct conversational answer is more appropriate, "
+            "return it without generating an artifact.\n"
+            "Do not generate duplicate documents unless a revision is necessary.\n"
         )
 
     """
@@ -1040,6 +1048,7 @@ class Agent:
     oversized or the execution is under budget pressure.
     """
     async def _maybe_compress_context(
+
         self,
         state: AgentState,
         repetition_detected: bool,
@@ -1052,11 +1061,11 @@ class Agent:
 
         research = state.research
 
-        # Check if we reached the context compression threshold
+        # Stop once the run has used all its compression attempts.
         if state.execution.context_compressions >= self.agent_config.max_context_compressions:
             return
 
-        # Check if we have enough room to compress
+        # Try recovery compression when the next call cannot afford the minimum output.
         budget_pressure = available_output_tokens < self.agent_config.min_output_tokens
 
         recent_items: ResponseInputParam = [
@@ -1083,3 +1092,80 @@ class Agent:
         next_context = self._build_research_context(state, repetition_detected, last_execution_iteration, after_compression=True)
 
         await self._trigger_summarization(state, next_context, tools, remaining_budget, publisher)
+
+    """
+    Save the synthesized report through the tool executor and record the artifact
+    and tool metrics without another model invocation.
+    """
+    async def _generate_synthesis_artifact(self, state: AgentState, synthesis_result: SynthesisResult, tool_batch_executor: ToolBatchExecutor, publisher: PublisherService) -> bool:
+
+        try:
+            # Construct the tool call programmatically.
+            tool_call = ToolUtils.build_document_tool_call(title=synthesis_result.title or "Research report", content=synthesis_result.content)
+        except ValidationError:
+            self.logger.warning("Invalid synthesized document arguments.")
+            return False
+
+        # Correlate document-tool events with a separate operation context.
+        operation_contexts = {
+            tool_call.call_id: state.execution.create_operation_context()
+        }
+
+        start_time = perf_counter()
+
+        try:
+            results = await tool_batch_executor.execute_batch(
+                [tool_call],
+                self.agent_config.max_concurrent_tool_calls,
+                operation_contexts,
+                publisher,
+                self.agent_config.max_tool_output_tokens,
+            )
+
+        finally:
+
+            state.execution.execution_times.tools_execution_time += perf_counter() - start_time
+
+
+        result = results[0]
+
+        # Register the finalization tool in the execution metrics.
+        state.execution.tool_calls_count += 1
+        state.execution.register_tool_call(ToolUtils.get_tool_fingerprint(tool_call))
+
+        status = (
+            ToolExecutionStatus.COMPLETED
+            if result.success
+            else ToolExecutionStatus.FAILED
+        )
+
+        state.execution.register_tool_execution(ToolMappers.map_tool_metrics(result=result, iteration=state.execution.iteration,status=status)
+        )
+
+        document = ToolMappers.map_generated_document(tool_call, result)
+
+        if document is None:
+            return False
+
+        document_id, content = document
+
+        state.research.generated_document_ids.append(document_id)
+        state.research.latest_artifact_content = content
+
+        return True
+
+    """
+    Map provider exceptions to public event codes without exposing exception details.
+    """
+    @staticmethod
+    def _get_llm_error_code(
+        exc: Exception,
+    ) -> Literal["connection", "rate_limit", "provider"]:
+
+        if isinstance(exc, LLMConnectionError):
+            return "connection"
+
+        if isinstance(exc, LLMRateLimitError):
+            return "rate_limit"
+
+        return "provider"

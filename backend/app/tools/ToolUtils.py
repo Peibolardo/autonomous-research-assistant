@@ -1,13 +1,18 @@
 import json
 from typing import Any
+from uuid import uuid4
 
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
 from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
 from app.infraestructure.TokenEstimator import TokenEstimator
+from app.tools.implementations.document_generator.DocumentGeneratorParameters import (
+    DocumentGeneratorParameters,
+)
+from app.tools.implementations.document_generator.DocumentGeneratorTool import DocumentGeneratorTool
 
 """
-Provide helpers for tool-call fingerprints, rejected results, and output truncation.
+Build tool calls and rejection results, normalize call fingerprints, and truncate tool output.
 """
 class ToolUtils:
 
@@ -48,7 +53,7 @@ class ToolUtils:
         return f"{tool_call.name}:{normalized_arguments}"
 
     """
-    Return a failed ToolResult for excessive iteration tools
+    Return a failed ToolResult when a call exceeds the iteration's tool allowance.
     """
     @staticmethod
     def build_rejected_result(tool_call: ToolCall) -> ToolResult:
@@ -165,4 +170,21 @@ class ToolUtils:
 
         raise ToolExecutionError(
             "Search output cannot fit within the token limit."
+        )
+
+    """
+    Validate the title and Markdown against the document tool schema and assign a new call ID.
+    """
+    @staticmethod
+    def build_document_tool_call(title: str, content: str) -> ToolCall:
+
+        arguments = DocumentGeneratorParameters(
+            title=title,
+            content=content,
+        )
+
+        return ToolCall(
+            call_id=str(uuid4()),
+            name=DocumentGeneratorTool.name,
+            arguments=arguments.model_dump_json(),
         )

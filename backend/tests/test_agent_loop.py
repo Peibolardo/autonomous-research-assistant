@@ -15,6 +15,7 @@ from stream_support import done_payload, error_payload, stream_events
 from app.agents.Agent import Agent
 from app.client.LLMClient import LLMClient
 from app.dto.llms.LLMResponse import LLMResponse
+from app.dto.llms.SynthesisResult import SynthesisResult
 from app.dto.metrics.TokenUsage import TokenUsage
 from app.dto.tools.ToolCall import ToolCall
 from app.dto.tools.ToolResult import ToolResult
@@ -27,6 +28,7 @@ from app.infraestructure.TokenEstimator import TokenEstimator
 from app.state.AgentState import AgentState
 from app.state.ExecutionState import ExecutionState
 from app.state.ResearchState import ResearchState
+from app.tools.ToolBatchExecutor import ToolBatchExecutor
 from app.tools.ToolExecutor import ToolExecutor
 
 
@@ -420,7 +422,7 @@ def test_rejected_synthesis_does_not_invoke_provider_or_increment_iteration(
 
     with pytest.raises(AgentTokenLimitError, match="Insufficient remaining token budget"):
         asyncio.run(agent._synthesize(
-            state, AgentTerminationReason.TOKEN_LIMIT, PublisherService(),
+            state, AgentTerminationReason.TOKEN_LIMIT, PublisherService(), Mock(spec=ToolBatchExecutor),
         ))
 
     assert state.execution.iteration == 1
@@ -613,7 +615,7 @@ def test_compression_reserves_next_research_invocation(
     original_research = research.model_dump()
     summary_context = agent.summary_service.build_context(research)
     next_context = agent._build_research_context(
-        research, repetition_detected=True, last_execution_iteration=True, after_compression=True,
+        state, repetition_detected=True, last_execution_iteration=True, after_compression=True,
     )
     tools = app.state.tool_registry.get_definitions()
     assert tools
@@ -727,7 +729,9 @@ def test_synthesis_recovery_reserves_and_rechecks_actual_capacity(
         id="final",
         model=agent.model_config.model,
         status="completed",
-        output_text="Final synthesis",
+        output_text=SynthesisResult(
+            deliverable_type="response", title=None, content="Final synthesis",
+        ).model_dump_json(),
         output_items=[],
         usage=TokenUsage(total_tokens=32),
         execution_time=0.75,
@@ -740,12 +744,14 @@ def test_synthesis_recovery_reserves_and_rechecks_actual_capacity(
     })
     client.generate.side_effect = [final] if case == "affordable" else [summary, final]
 
+    executor = Mock(spec=ToolBatchExecutor)
     if case in {"affordable", "recovered"}:
-        assert asyncio.run(agent._synthesize(state, reason, PublisherService())) is final
+        result = asyncio.run(agent._synthesize(state, reason, PublisherService(), executor))
+        assert result == final.model_copy(update={"output_text": "Final synthesis"})
         assert state.execution.iteration == 2
     else:
         with pytest.raises(AgentTokenLimitError, match="Insufficient remaining token budget"):
-            asyncio.run(agent._synthesize(state, reason, PublisherService()))
+            asyncio.run(agent._synthesize(state, reason, PublisherService(), executor))
         assert state.execution.iteration == 1
 
     requests = [call.args[0] for call in client.generate.await_args_list]

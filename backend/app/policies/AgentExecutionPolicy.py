@@ -101,7 +101,8 @@ class AgentExecutionPolicy:
         )
 
     """
-    Check whether the unsummarized context meets the threshold and a compression attempt remains.
+    Allow compression when unsummarized context exists and an attempt remains.
+    Consider both the configured size threshold and pressure on the next output allocation.
     """
     def should_summary_context(self, state: ExecutionState, unsummarized_tokens: int, budget_pressure: bool = False) -> bool:
 
@@ -118,6 +119,9 @@ class AgentExecutionPolicy:
 
         return max(0, self.config.max_tool_calls - state.tool_calls_count)
 
+    """
+    Cap the next research batch by both the iteration allowance and the remaining run allowance.
+    """
     def get_available_iteration_tool_calls(self, state: ExecutionState,) -> int:
 
         return min(self.config.max_tool_calls_per_iteration, self.get_remaining_tool_calls(state))
