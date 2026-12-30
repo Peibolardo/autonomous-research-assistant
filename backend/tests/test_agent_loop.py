@@ -225,7 +225,7 @@ def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
         }
     )
     synthesis = final.model_copy(update={"output_text": SynthesisResult(
-        deliverable_type="response", title=None, content=final.output_text,
+        deliverable_type="response", title=None, content=final.output_text, summary=None,
     ).model_dump_json()})
     client.generate.side_effect = [
         first, middle, synthesis, final.model_copy(update={"usage": None}),
@@ -760,7 +760,7 @@ def test_synthesis_recovery_reserves_and_rechecks_actual_capacity(
         model=agent.model_config.model,
         status="completed",
         output_text=SynthesisResult(
-            deliverable_type="response", title=None, content="Final synthesis",
+            deliverable_type="response", title=None, content="Final synthesis", summary=None,
         ).model_dump_json(),
         output_items=[],
         usage=TokenUsage(total_tokens=32),
@@ -975,7 +975,7 @@ def test_synthesis_charges_schema_tokens_at_minimum_output_boundary(
         id="synthesis", model=agent.model_config.model, status="completed",
         output_items=[], usage=None,
         output_text=SynthesisResult(
-            deliverable_type="response", title=None, content="Final answer",
+            deliverable_type="response", title=None, content="Final answer", summary=None,
         ).model_dump_json(),
     )
     reason = AgentTerminationReason.TOKEN_LIMIT

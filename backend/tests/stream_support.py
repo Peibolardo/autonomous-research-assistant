@@ -35,7 +35,7 @@ def synthesis_response(
 ) -> OpenAIResponse:
     """Return a provider completion containing the structured synthesis payload."""
     result = result or SynthesisResult(
-        deliverable_type="response", title=None, content="Test answer",
+        deliverable_type="response", title=None, content="Test answer", summary=None,
     )
     message = ResponseOutputMessage.model_validate({
         "id": "msg_synthesis", "type": "message", "role": "assistant", "status": "completed",

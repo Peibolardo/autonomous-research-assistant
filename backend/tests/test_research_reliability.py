@@ -154,10 +154,12 @@ def test_synthesis_deliverable_and_artifact_events(
         )
 
     content = "# Synthesized findings"
+    summary = "A concise summary of the findings."
     result = SynthesisResult(
         deliverable_type="response" if case == "response" else "document",
         title=None if case == "response" else "Research report",
         content=content,
+        summary=summary if case in {"document", "write_failed"} else None,
     )
     replies = []
     if has_research_turn:
@@ -185,7 +187,12 @@ def test_synthesis_deliverable_and_artifact_events(
     assert request["text"]["format"]["schema"] == SynthesisResult.model_json_schema()
     assert request["text"]["format"]["strict"] is True
     assert payload["usage"]["total_tokens"] == 32 * create_response.await_count
-    assert payload["content"].startswith(content)
+    if case == "document":
+        assert payload["content"] == summary
+    elif case == "exhausted":
+        assert payload["content"] == "The research report has been generated successfully."
+    else:
+        assert payload["content"].startswith(content)
     events = stream_events(response)
     started, completed = [event for event in events if event.get("step_type") == "synthesis"]
     assert [started["type"], completed["type"]] == ["llm_started", "llm_completed"]
