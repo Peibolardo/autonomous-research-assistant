@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from openai import APIConnectionError, APITimeoutError, InternalServerError, RateLimitError
 from openai.types.responses import Response, ResponseFunctionToolCall
 from openai.types.responses.response import IncompleteDetails
-from stream_support import done_payload, error_payload, stream_events
+from stream_support import done_payload, error_payload, stream_events, synthesis_response
 
 from app.exceptions.custom_exceptions.LLMExceptions import LLMError
 from app.infraestructure.TokenEstimator import TokenEstimator
@@ -140,7 +140,7 @@ def test_agent_handles_a_budget_that_blocks_tools(
         monkeypatch.setattr(app.state.agent_config, "synthesis_token_budget", 1)
         monkeypatch.setattr(app.state.agent_config, "input_safety_margin", 0)
         monkeypatch.setattr(TokenEstimator, "estimate_request_tokens", lambda *_: 1)
-    execute_tool = AsyncMock()
+    execute_tool = AsyncMock(wraps=app.state.tool_executor.execute_tool)
     monkeypatch.setattr(ToolExecutor, "execute_tool", execute_tool)
     calls = [
         ResponseFunctionToolCall(
@@ -153,7 +153,7 @@ def test_agent_handles_a_budget_that_blocks_tools(
     ]
     create_response.side_effect = [
         completed_response.model_copy(update={"output": calls}),
-        completed_response,
+        synthesis_response(completed_response),
     ]
 
     response = agent_client.post("/agent/run", json={"message": "Run two calculations."})
@@ -163,12 +163,14 @@ def test_agent_handles_a_budget_that_blocks_tools(
         assert done_payload(response)["termination_reason"] == "tool_call_limit"
         assert create_response.await_count == 2
         assert create_response.await_args_list[-1].kwargs["tools"] == []
+        execute_tool.assert_awaited_once()
+        assert execute_tool.await_args_list[0].args[0].call_id == "call_0"
     else:
         terminal = error_payload(response)
         assert terminal["error"] == error
         assert terminal["termination_reason"] == "token_limit"
         create_response.assert_awaited_once()
-    execute_tool.assert_not_awaited()
+        execute_tool.assert_not_awaited()
 
 
 def test_agent_returns_gateway_timeout_when_the_run_deadline_expires(

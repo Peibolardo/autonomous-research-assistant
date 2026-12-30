@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from openai import APIConnectionError
 from openai.types.responses import Response, ResponseFunctionToolCall
 from openai.types.responses.response import IncompleteDetails
-from stream_support import done_payload, error_payload, stream_events
+from stream_support import done_payload, error_payload, stream_events, synthesis_response
 
 from app.agents.Agent import Agent
 from app.client.LLMClient import LLMClient
@@ -64,7 +64,7 @@ def test_agent_feeds_back_multiple_tools_and_recovers_on_a_later_iteration(
     create_response.side_effect = [
         completed_response.model_copy(update={"output": [reasoning, first, failed]}),
         completed_response.model_copy(update={"output": [dependent]}),
-        completed_response,
+        synthesis_response(completed_response),
     ]
 
     response = agent_client.post("/agent/run", json={"message": "Calculate and recover."})
@@ -135,7 +135,7 @@ def test_agent_reserves_the_last_model_turn_for_synthesis(
     calls = [calculator_call(f"call_{number}", "1+1") for number in range(1, 3)]
     create_response.side_effect = [
         *(completed_response.model_copy(update={"output": [call]}) for call in calls),
-        completed_response,
+        synthesis_response(completed_response),
     ]
 
     response = agent_client.post("/agent/run", json={"message": "Run tools repeatedly."})
@@ -161,7 +161,7 @@ def test_agent_seeds_original_request_when_synthesis_is_the_first_call(
     app = agent_client.app
     assert isinstance(app, FastAPI)
     monkeypatch.setattr(app.state.agent_config, "max_iterations", 1)
-    create_response.return_value = completed_response
+    create_response.return_value = synthesis_response(completed_response)
 
     response = agent_client.post("/agent/run", json={"message": "Summarize the research."})
 
@@ -224,7 +224,12 @@ def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
             ],
         }
     )
-    client.generate.side_effect = [first, middle, final, final.model_copy(update={"usage": None})]
+    synthesis = final.model_copy(update={"output_text": SynthesisResult(
+        deliverable_type="response", title=None, content=final.output_text,
+    ).model_dump_json()})
+    client.generate.side_effect = [
+        first, middle, synthesis, final.model_copy(update={"usage": None}),
+    ]
 
     async def successful_tool(call: ToolCall, _max_tool_output_tokens: int) -> ToolResult:
         return ToolResult(call_id=call.call_id, name=call.name, success=True, output="ok")
@@ -273,7 +278,9 @@ def test_reused_agent_isolates_runs_and_preserves_each_responses_usage(
     assert next_result.tool_execution_count.total_tools == 0
     assert next_result.usage is None
     next_request = client.generate.await_args_list[3].args[0]
-    assert next_request.input == [{"role": "user", "content": "Second run"}]
+    assert next_request.input[0] == {"role": "user", "content": "Second run"}
+    assert next_request.input[1]["role"] == "developer"
+    assert "- Research iteration: 1 of 2." in next_request.input[1]["content"]
 
 
 def test_agent_blocks_equivalent_tool_call_and_warns_on_next_turn(
@@ -285,7 +292,7 @@ def test_agent_blocks_equivalent_tool_call_and_warns_on_next_turn(
     app = agent_client.app
     assert isinstance(app, FastAPI)
     monkeypatch.setattr(app.state.agent_config, "max_identical_tool_calls", 1)
-    monkeypatch.setattr(app.state.agent_config, "max_tool_calls", 1)
+    monkeypatch.setattr(app.state.agent_config, "max_tool_calls", 2)
     first = calculator_call("first", "2+2")
     repeated = calculator_call("repeated", "2+2").model_copy(
         update={"arguments": '{"expression":"2+2"}'}
@@ -321,6 +328,15 @@ def estimate_request(agent_client: TestClient, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(app.state.agent_config, "synthesis_token_budget", 60)
     monkeypatch.setattr(app.state.agent_config, "input_safety_margin", 10)
     monkeypatch.setattr(app.state.agent_config, "min_output_tokens", 30)
+    count_tokens = TokenEstimator.count_tokens
+    schema = SynthesisResult.model_json_schema()
+
+    def count_with_fixed_schema(
+        estimator: TokenEstimator, value: str | dict[str, object] | list[object],
+    ) -> int:
+        return 12 if value == schema else count_tokens(estimator, value)
+
+    monkeypatch.setattr(TokenEstimator, "count_tokens", count_with_fixed_schema)
     estimate = Mock()
     monkeypatch.setattr(TokenEstimator, "estimate_request_tokens", estimate)
     return estimate
@@ -342,7 +358,7 @@ def test_agent_reduces_output_allocation_as_usage_accumulates(
         completed_response,
         completed_response,
     ]
-    estimate_request.side_effect = [40, 60, 40]
+    estimate_request.side_effect = [40, 40, 60, 60, 40, 40]
 
     first = agent_client.post("/agent/run", json={"message": "Calculate and finish."})
     second = agent_client.post("/agent/run", json={"message": "Start over."})
@@ -355,11 +371,10 @@ def test_agent_reduces_output_allocation_as_usage_accumulates(
         110, 58, 110,
     ]
     second_invocation = create_response.await_args_list[1].kwargs
-    _, estimated_input_items, estimated_tools = estimate_request.call_args_list[1].args
-    assert estimated_input_items[-1] == {
-        "role": "developer",
-        "content": Agent.PRE_SYNTHESIS_PROMPT,
-    }
+    _, estimated_input_items, estimated_tools = estimate_request.call_args_list[3].args
+    assert {"role": "developer", "content": Agent.PRE_SYNTHESIS_PROMPT} in estimated_input_items
+    assert "- Research iteration: 2 of 2." in estimated_input_items[-1]["content"]
+    assert "- Remaining tool calls: 19." in estimated_input_items[-1]["content"]
     assert second_invocation["input"][-1] == estimated_input_items[-1]
     assert second_invocation["input"][1]["encrypted_content"] == "encrypted-context"
     assert estimated_tools == second_invocation["tools"]
@@ -378,21 +393,21 @@ def test_agent_skips_rejected_execution_turn_and_uses_full_synthesis_budget(
     monkeypatch.setattr(app.state.agent_config, "max_total_tokens", 140)
     create_response.side_effect = [
         completed_response.model_copy(update={"output": [calculator_call("one", "1 + 1")]}),
-        completed_response,
+        synthesis_response(completed_response),
     ]
-    estimate_request.side_effect = [40, 40, 20]
+    estimate_request.side_effect = [40, 40, 40, 100, 40, 20]
 
     response = agent_client.post("/agent/run", json={"message": "Calculate and finish."})
 
     assert response.status_code == 200
     assert done_payload(response)["termination_reason"] == "token_limit"
     assert done_payload(response)["iterations"] == 2
-    assert estimate_request.call_count == 3
+    assert estimate_request.call_count == 6
     assert create_response.await_count == 2
     execution, synthesis = (call.kwargs for call in create_response.await_args_list)
     assert execution["max_output_tokens"] == 30
     assert execution["tools"]
-    assert synthesis["max_output_tokens"] == 78
+    assert synthesis["max_output_tokens"] == 66
     assert synthesis["tools"] == []
     _, synthesis_items, synthesis_tools = estimate_request.call_args.args
     assert synthesis_tools == []
@@ -449,22 +464,22 @@ def test_agent_synthesizes_after_limited_response_without_replaying_partial_outp
     })
     create_response.side_effect = [
         incomplete,
-        incomplete if synthesis_incomplete else completed_response,
+        incomplete if synthesis_incomplete else synthesis_response(completed_response),
     ]
-    estimate_request.side_effect = [40, 30]
+    estimate_request.side_effect = [40, 40, 30]
 
     response = agent_client.post("/agent/run", json={"message": "Finish the research."})
 
     assert create_response.await_count == 2
     execute.assert_not_awaited()
     synthesis = create_response.await_args_list[1].kwargs
-    assert synthesis["max_output_tokens"] == 148
+    assert synthesis["max_output_tokens"] == 136
     assert len(synthesis["input"]) == 2
     assert synthesis["input"][0] == {"role": "user", "content": "Finish the research."}
     assert synthesis["input"][1]["role"] == "developer"
     if synthesis_incomplete:
         terminal = error_payload(response)
-        assert terminal["error"] == "Synthesis response status: incomplete"
+        assert terminal["error"] == "Invalid synthesis response."
         assert terminal["termination_reason"] == "llm_failure"
     else:
         assert response.status_code == 200
@@ -495,11 +510,13 @@ def test_agent_compression_keeps_recent_tool_context(
     app = agent_client.app
     assert isinstance(app, FastAPI)
     monkeypatch.setattr(app.state.agent_config, "max_iterations", 4)
-    monkeypatch.setattr(app.state.agent_config, "context_compression_threshold", 1)
+    monkeypatch.setattr(app.state.agent_config, "context_compression_threshold", 1_000_000)
     monkeypatch.setattr(app.state.agent_config, "recent_iterations_to_preserve", 1)
     for setting, value in settings.items():
         monkeypatch.setattr(app.state.agent_config, setting, value)
 
+    calculator = app.state.tool_registry.get_tool("calculator")
+    monkeypatch.setattr(calculator, "execute", AsyncMock(side_effect=["2" * 2500, "4.0"]))
     estimate = Mock(wraps=TokenEstimator.estimate_request_tokens)
 
     def estimate_tokens(estimator: TokenEstimator, *args: object) -> int:
@@ -518,7 +535,17 @@ def test_agent_compression_keeps_recent_tool_context(
     attempted = case in {"compressed", "provider_failure"}
     if attempted:
         model_responses.append(failed_summary if case == "provider_failure" else completed_response)
-    create_response.side_effect = [*model_responses, completed_response]
+    responses = iter([*model_responses, completed_response])
+
+    async def generate(**_kwargs: object) -> Response:
+        if attempted and create_response.await_count == 2:
+            monkeypatch.setattr(app.state.agent_config, "context_compression_threshold", 1000)
+        outcome = next(responses)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    create_response.side_effect = generate
 
     response = agent_client.post("/agent/run", json={"message": "Compare the results."})
 
@@ -549,7 +576,9 @@ def test_agent_compression_keeps_recent_tool_context(
         assert older_reasoning["type"] == "reasoning"
         assert "encrypted_content" not in older_reasoning
         assert summary_input["research_items"][1]["call_id"] == older.call_id
-        assert estimate.call_args_list[-2].args[1] == SummaryService.SUMMARY_PROMPT
+        assert any(
+            call.args[1] == SummaryService.SUMMARY_PROMPT for call in estimate.call_args_list
+        )
 
     final_request = create_response.await_args_list[-1].kwargs
     next_input = final_request["input"]
@@ -646,6 +675,7 @@ def test_compression_reserves_next_research_invocation(
             {"role": "assistant", "content": "Recent research to keep"},
             {"role": "developer", "content": Agent.REPETITION_WARNING_PROMPT},
             {"role": "developer", "content": Agent.PRE_SYNTHESIS_PROMPT},
+            {"role": "developer", "content": agent._build_execution_state_context(state.execution)},
         ],
         tools,
     )
@@ -694,10 +724,10 @@ def compression_state() -> AgentState:
 @pytest.mark.parametrize(
     ("case", "input_estimates", "expected_limits"),
     [
-        ("affordable", [125], [25]),
-        ("recovered", [135, 40, 25, 45], [25, 50]),
-        ("failed_summary", [135, 40, 25, 135], [25]),
-        ("still_unaffordable", [135, 40, 25, 76], [25]),
+        ("affordable", [113], [25]),
+        ("recovered", [135, 28, 25, 33], [25, 50]),
+        ("failed_summary", [135, 28, 25, 135], [25]),
+        ("still_unaffordable", [135, 28, 25, 76], [25]),
         ("insufficient_reservation", [135, 40, 25, 135], []),
         ("max_attempts", [135], []),
         ("no_older_items", [135], []),
@@ -853,3 +883,109 @@ def test_unsuccessful_compression_preserves_research_and_counts_attempt(
         assert response.usage is not None
         assert state.execution.usage.total_tokens == 40 + response.usage.total_tokens
         assert state.execution.execution_times.llm_execution_time == 0.25
+
+@pytest.mark.parametrize("case", ["compressed", "unaffordable", "invalid_summary"])
+def test_preventive_compression_releases_oversized_context_and_preserves_small_recent_items(
+    compression_agent: tuple[Agent, Mock],
+    estimate_request: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    agent, client = compression_agent
+    monkeypatch.setattr(agent.agent_config, "context_compression_threshold", 300)
+    state = AgentState(
+        execution=ExecutionState(iteration=2, usage=TokenUsage(total_tokens=40)),
+        research=ResearchState(request_message="Original question"),
+    )
+    state.research.register_iteration([{"role": "assistant", "content": "x" * 800}], 2)
+    state.research.register_iteration([{"role": "assistant", "content": "Keep these notes"}], 2)
+    original = state.research.model_dump()
+    estimate_request.return_value = 10
+    client.generate.return_value = LLMResponse(
+        id="summary", model=agent.model_config.model, status="completed",
+        output_text="" if case == "invalid_summary" else "Brief", output_items=[], usage=None,
+    )
+
+    asyncio.run(agent._maybe_compress_context(
+        state, False, False, [], 40 if case == "unaffordable" else 140, 50, PublisherService(),
+    ))
+
+    if case == "unaffordable":
+        client.generate.assert_not_awaited()
+        assert state.execution.context_compressions == 0
+    else:
+        client.generate.assert_awaited_once()
+        assert state.execution.context_compressions == 1
+        request = client.generate.await_args_list[0].args[0]
+        summary_input = json.loads(request.input[0]["content"])
+        assert summary_input["research_items"] == [{"role": "assistant", "content": "x" * 800}]
+
+    if case == "compressed":
+        assert state.research.summary == "Brief"
+        assert state.research.unsummarized_items == []
+        assert state.research.recent_iterations == [
+            [{"role": "assistant", "content": "Keep these notes"}],
+        ]
+        assert state.research.execution_history == original["execution_history"]
+    else:
+        assert state.research.model_dump() == original
+
+
+@pytest.mark.parametrize("remaining", [0, 1])
+def test_evaluation_skips_when_remaining_research_budget_cannot_fit(
+    compression_agent: tuple[Agent, Mock], remaining: int,
+) -> None:
+    agent, client = compression_agent
+    state = AgentState(
+        execution=ExecutionState(iteration=1, usage=TokenUsage(total_tokens=160 - remaining)),
+        research=ResearchState(
+            request_message="Research question", latest_artifact_content="# Findings",
+        ),
+    )
+    publisher = PublisherService()
+
+    async def evaluate() -> list[str]:
+        assert await agent._trigger_evaluation(state, publisher) is None
+        await publisher.close()
+        return [event.type.value async for event in publisher.subscribe()]
+
+    assert asyncio.run(evaluate()) == (["llm_started", "llm_error"] if remaining else [])
+    client.generate.assert_not_awaited()
+    assert state.execution.usage is not None
+    assert state.execution.usage.total_tokens == 160 - remaining
+    assert state.execution.evaluation_executions == []
+
+
+@pytest.mark.parametrize("total_budget", [99, 100])
+def test_synthesis_charges_schema_tokens_at_minimum_output_boundary(
+    compression_agent: tuple[Agent, Mock],
+    estimate_request: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    total_budget: int,
+) -> None:
+    agent, client = compression_agent
+    monkeypatch.setattr(agent.agent_config, "max_total_tokens", total_budget)
+    monkeypatch.setattr(agent.agent_config, "min_output_tokens", 30)
+    estimate_request.return_value = 8
+    state = AgentState(
+        execution=ExecutionState(usage=TokenUsage(total_tokens=40)),
+        research=ResearchState(request_message="Research question"),
+    )
+    client.generate.return_value = LLMResponse(
+        id="synthesis", model=agent.model_config.model, status="completed",
+        output_items=[], usage=None,
+        output_text=SynthesisResult(
+            deliverable_type="response", title=None, content="Final answer",
+        ).model_dump_json(),
+    )
+    reason = AgentTerminationReason.TOKEN_LIMIT
+    executor = Mock(spec=ToolBatchExecutor)
+    if total_budget == 99:
+        with pytest.raises(AgentTokenLimitError, match="Insufficient remaining token budget"):
+            asyncio.run(agent._synthesize(state, reason, PublisherService(), executor))
+        client.generate.assert_not_awaited()
+    else:
+        asyncio.run(agent._synthesize(state, reason, PublisherService(), executor))
+        client.generate.assert_awaited_once()
+        # 100 total - 40 spent - 8 prompt - 10 safety margin - 12 schema = 30 output.
+        assert client.generate.await_args_list[0].args[0].max_output_tokens == 30

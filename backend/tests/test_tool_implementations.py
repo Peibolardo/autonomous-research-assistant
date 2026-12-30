@@ -203,3 +203,24 @@ def test_document_generator_reports_storage_failure(
 
     assert result.error == "Tool execution failed"
     assert blocked_path.read_text(encoding="utf-8") == "existing file"
+
+def test_web_fetch_records_token_counts_before_and_after_the_individual_limit(
+    tool_executor: ToolExecutor, tavily_client: MagicMock,
+) -> None:
+    raw_content = "Long source passage. " * 120
+    tavily_client.extract.return_value = {
+        "results": [{"url": SOURCE_URL, "raw_content": raw_content}],
+    }
+    full = run_tool(tool_executor, "web_fetch", {"url": SOURCE_URL}, max_output_tokens=10_000)
+    capped = run_tool(tool_executor, "web_fetch", {"url": SOURCE_URL}, max_output_tokens=200)
+
+    assert full.success and full.output is not None
+    assert capped.success and capped.output is not None
+    estimator = tool_executor.estimator
+    assert full.original_output_tokens == full.output_tokens == estimator.count_tokens(full.output)
+    assert capped.original_output_tokens == full.original_output_tokens
+    assert capped.output_tokens == estimator.count_tokens(capped.output) <= 200
+    assert capped.truncated is True
+    payload = json.loads(capped.output)
+    assert payload["url"] == SOURCE_URL
+    assert payload["content"] and raw_content.startswith(payload["content"])

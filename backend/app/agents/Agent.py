@@ -471,6 +471,12 @@ class Agent:
 
                     state.research.evaluation_feedback = evaluation_result
 
+            # Finalize with the recorded tool results once research can no longer run tools.
+            if self.execution_policy.get_remaining_tool_calls(state.execution) == 0:
+                return await self._synthesize(
+                    state, AgentTerminationReason.TOOL_CALL_LIMIT, publisher, tool_batch_executor,
+                )
+
         self.logger.warning("Agent reached its iteration limit of %d", execution_limit)
 
         return await self._synthesize(state, AgentTerminationReason.ITERATION_LIMIT, publisher, tool_batch_executor)
@@ -526,7 +532,10 @@ class Agent:
                     ),
                 })
 
-                await self._trigger_summarization(state, next_context, [], remaining_budget, publisher)
+                await self._trigger_summarization(
+                    state, next_context, [], remaining_budget, publisher,
+                    extra_follow_up_tokens=schema_tokens,
+                )
 
                 # Rebuild the actual context after compression.
                 context = state.research.build_context()
@@ -736,7 +745,7 @@ class Agent:
 
     """
     Reserve capacity for the next research or synthesis invocation before requesting a summary.
-    Replace older items only when a completed summary reduces the active context.
+    Return whether a completed summary reduced the active context and replaced older items.
     """
     async def _trigger_summarization(
         self,
@@ -744,13 +753,16 @@ class Agent:
         next_context: ResponseInputParam,
         tools: list[FunctionToolParam],
         remaining_budget: int,
-        publisher: PublisherService
-    ) -> None:
+        publisher: PublisherService,
+        *,
+        extra_follow_up_tokens: int = 0,
+    ) -> bool:
 
         # The placeholder includes the summary prefix. Reserve space for its generated text.
         next_input_tokens = (
             self.token_estimator.estimate_request_tokens(self.model_config.system_prompt, next_context, tools)
             + self.agent_config.execution_summary_max_output_tokens
+            + extra_follow_up_tokens
         )
 
         min_output_tokens = self.agent_config.min_output_tokens
@@ -765,7 +777,7 @@ class Agent:
         if next_available_output_tokens < min_output_tokens:
 
             self.logger.warning("Insufficient capacity for follow-up after compression | available_output=%d", next_available_output_tokens)
-            return
+            return False
 
         # Reserve the follow-up invocation before budgeting the compression call.
         next_invocation_cost =  next_input_tokens + self.agent_config.input_safety_margin + min_output_tokens
@@ -785,7 +797,7 @@ class Agent:
         if available_output_tokens < min_output_tokens:
 
             self.logger.warning("Insufficient compression budget after reserving follow-up | available_output=%d", available_output_tokens)
-            return
+            return False
 
         state.execution.context_compressions += 1
 
@@ -809,7 +821,7 @@ class Agent:
 
             await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc), step_type=ExecutionStepType.CONTEXT_COMPRESSION)
             self.logger.warning("Context compression failed | error=%s | ""Preserving original research context.", type(exc).__name__)
-            return
+            return False
 
         state.execution.execution_times.llm_execution_time += (response.execution_time)
 
@@ -825,7 +837,7 @@ class Agent:
             # Report the rejected response while preserving the original context.
             await publisher.publish_llm_outcome(operation_context, started_at, response, step_type=ExecutionStepType.CONTEXT_COMPRESSION, valid_response=False)
             self.logger.warning("Context compression failed. Preserving original context.")
-            return
+            return False
 
         # Include the summary message and its prefix when comparing active context sizes.
         previous_context_tokens = self.token_estimator.estimate_input_items_tokens(state.research.build_context())
@@ -840,7 +852,7 @@ class Agent:
 
             await publisher.publish_llm_error(operation_context, started_at, response.execution_time, error_code="compression_not_applied", step_type=ExecutionStepType.CONTEXT_COMPRESSION, token_usage=response.usage,)
             self.logger.warning("Context compression did not reduce context size.")
-            return
+            return False
 
         state.research.update_summary(summary)
 
@@ -855,6 +867,7 @@ class Agent:
         )
 
         self.logger.info("Context compressed | previous_tokens=%d | compressed_tokens=%d | reduced_context_tokens=%d", previous_context_tokens, compressed_context_tokens, previous_context_tokens - compressed_context_tokens)
+        return True
 
 
     """
@@ -977,7 +990,7 @@ class Agent:
             "- Final synthesis is reserved separately.\n\n"
             "Plan your next actions according to these constraints. "
             "Prioritize relevant, high-value tool calls and avoid redundant operations. "
-            "Preserve sufficient resources to complete the requested research deliverable."
+            "Preserve sufficient resources to complete the requested research deliverable.\n\n"
             "Before completing the research, determine the most appropriate "
             "deliverable based on the original user request.\n"
             "If the user requested a report or the objective is best fulfilled "
@@ -1077,21 +1090,49 @@ class Agent:
         # Count the recent iteration items tokens
         recent_tokens = self.token_estimator.estimate_input_items_tokens(recent_items)
 
-        # Release protected context when it is exceptionally large
-        # or no older context is available for recovery compression.
-        if (recent_tokens >= self.agent_config.context_compression_threshold or (budget_pressure and not research.unsummarized_items)):
-            while research.recent_iterations:
+        # Release protected context provisionally when it is oversized or there is
+        # no older context to summarize under budget pressure.
+        released_context = (
+            recent_tokens >= self.agent_config.context_compression_threshold
+            or (budget_pressure and not research.unsummarized_items)
+        )
+        saved_recent = research.recent_iterations.copy() if released_context else []
+        saved_older_count = len(research.unsummarized_items)
+        compressed = False
+        try:
+            if released_context and research.recent_iterations:
+                # Leave newer iterations protected once the remaining recent context fits.
                 research.release_oldest_iteration()
+                while (
+                    research.recent_iterations
+                    and recent_tokens >= self.agent_config.context_compression_threshold
+                ):
+                    recent_tokens = self.token_estimator.estimate_input_items_tokens([
+                        item
+                        for iteration_items in research.recent_iterations
+                        for item in iteration_items
+                    ])
+                    if recent_tokens < self.agent_config.context_compression_threshold:
+                        break
+                    research.release_oldest_iteration()
 
-        unsummarized_tokens = self.token_estimator.estimate_input_items_tokens(research.unsummarized_items)
+            unsummarized_tokens = self.token_estimator.estimate_input_items_tokens(
+                research.unsummarized_items
+            )
+            if not self.execution_policy.should_summary_context(
+                state.execution, unsummarized_tokens, budget_pressure,
+            ):
+                return
 
-        if not self.execution_policy.should_summary_context(state.execution, unsummarized_tokens, budget_pressure):
-            return
-
-        # Estimate the upcoming invocation using the compressed context.
-        next_context = self._build_research_context(state, repetition_detected, last_execution_iteration, after_compression=True)
-
-        await self._trigger_summarization(state, next_context, tools, remaining_budget, publisher)
+            # Estimate the upcoming invocation using the compressed context.
+            next_context = self._build_research_context(state, repetition_detected, last_execution_iteration, after_compression=True)
+            compressed = await self._trigger_summarization(state, next_context, tools, remaining_budget, publisher)
+            
+        finally:
+            # Keep the protected window intact if no summary was applied.
+            if released_context and not compressed:
+                research.recent_iterations[:] = saved_recent
+                del research.unsummarized_items[saved_older_count:]
 
     """
     Save the synthesized report through the tool executor and record the artifact

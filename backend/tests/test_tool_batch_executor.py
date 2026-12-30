@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai.types.responses import Response, ResponseFunctionToolCall
-from stream_support import done_payload, error_payload, execute_batch
+from stream_support import done_payload, error_payload, execute_batch, synthesis_response
 
 from app.agents.Agent import Agent
 from app.dto.events.OperationContext import OperationContext
@@ -298,7 +298,7 @@ def test_fully_rejected_batch_sends_failed_outputs_after_an_expected_tool_error(
     app = agent_client.app
     assert isinstance(app, FastAPI)
     monkeypatch.setattr(app.state.agent_config, "max_iterations", 4)
-    monkeypatch.setattr(app.state.agent_config, "max_tool_calls", 1)
+    monkeypatch.setattr(app.state.agent_config, "max_tool_calls", 2)
     monkeypatch.setattr(app.state.agent_config, "max_identical_tool_calls", 1)
     timer = Mock(side_effect=[0.0, 0.5, 1.0, 2.0, 2.5, 3.5, 4.0])
     monkeypatch.setattr("app.agents.Agent.perf_counter", timer)
@@ -318,7 +318,7 @@ def test_fully_rejected_batch_sends_failed_outputs_after_an_expected_tool_error(
     create_response.side_effect = [
         completed_response.model_copy(update={"output": [calls[0]]}),
         completed_response.model_copy(update={"output": calls[1:]}),
-        completed_response,
+        synthesis_response(completed_response),
     ]
 
     response = agent_client.post("/agent/run", json={"message": "Try division."})

@@ -61,10 +61,19 @@ def test_agent_returns_generated_response(
         "web_fetch",
         "web_search",
     }
+    create_response.assert_awaited_once()
+    request_items = create_response.await_args_list[0].kwargs["input"]
+    assert request_items[0] == {"role": "user", "content": "Summarize this."}
+    assert request_items[1]["role"] == "developer"
+    assert "Research iteration: 1 of 2." in request_items[1]["content"]
+    assert "Maximum tool calls permitted in this iteration: 5." in request_items[1]["content"]
+    assert "standalone document" in request_items[1]["content"]
+    assert "return it without generating an artifact." in request_items[1]["content"]
+
     create_response.assert_awaited_once_with(
         model="gpt-6-luna",
         instructions="Summarize the findings.",
-        input=[{"role": "user", "content": "Summarize this."}],
+        input=request_items,
         max_output_tokens=256,
         reasoning={"effort": "low"},
         tools=definitions,
