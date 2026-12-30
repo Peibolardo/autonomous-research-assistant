@@ -103,13 +103,15 @@ class AgentExecutionPolicy:
     """
     Check whether the unsummarized context meets the threshold and a compression attempt remains.
     """
-    def should_summary_context(self, state: ExecutionState, unsummarized_tokens: int) -> bool:
+    def should_summary_context(self, state: ExecutionState, unsummarized_tokens: int, budget_pressure: bool = False) -> bool:
 
         return (
-            unsummarized_tokens
-            >= self.config.context_compression_threshold
-            and state.context_compressions
-            < self.config.max_context_compressions
+            unsummarized_tokens > 0
+            and state.context_compressions < self.config.max_context_compressions
+            and (
+                unsummarized_tokens >= self.config.context_compression_threshold
+                or budget_pressure
+            )
         )
 
     def get_remaining_tool_calls(self, state: ExecutionState,) -> int:

@@ -215,10 +215,7 @@ class Agent:
         state.execution.execution_times.overhead_execution_time,
     )
 
-        return AgentMappers.build_agent_response(
-            response=response, state=state.execution,
-            research_summary=state.research.summary or None,
-        )
+        return AgentMappers.build_agent_response(response=response, state=state.execution, research_summary=state.research.summary or None)
 
 
     """
@@ -251,24 +248,33 @@ class Agent:
             # Check the run's remaining token budget before preparing a model request.
             self.execution_policy.validate_remaining_token_budget(state.execution)
 
-            # Build the context for the agent
-            context = self._build_research_context(
-                state,
-                repetition_detected,
-                iteration == execution_limit,
-            )
+            # Refresh tool definitions for the next model request after MCP discovery.
+            if new_tools_added:
+                tools = tool_registry.get_definitions()
+
+            # Build the context before estimating the invocation budget.
+            context = self._build_research_context(state, repetition_detected, iteration == execution_limit)
+
+            # Check the budget and output tokens before compression
+            remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
+            available_output_tokens = self._calculate_invocation_budget(context, tools, remaining_budget)
+
+            # Check if we need to compress context before building the context
+            await self._maybe_compress_context(state, repetition_detected, iteration == execution_limit, tools, remaining_budget, available_output_tokens, publisher)
+
+            # Rebuild the context after potential compression.
+            context = self._build_research_context(state, repetition_detected,iteration == execution_limit)
 
             # Refresh tool definitions for the next model request after MCP discovery.
             if new_tools_added:
                 tools = tool_registry.get_definitions()
 
-            new_tools_added = False
-
-            # Track whether this iteration generated an artifact to evaluate.
+            # Reset flags for the upcoming iteration.
             artifact_generated = False
-
+            new_tools_added = False
             repetition_detected = False
 
+            # Compression itself consumes execution tokens.
             remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
 
             # Estimate the output budget after reserving tokens for synthesis.
@@ -320,16 +326,10 @@ class Agent:
             try:
                 response = await self.llm_client.generate(request)
 
-            except (
-                LLMConnectionError,
-                LLMRateLimitError,
-                LLMProviderError,
-            ) as exc:
-
+            except (LLMConnectionError, LLMRateLimitError,LLMProviderError) as exc:
                 # Publish a public error code before propagating the provider failure.
                 await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc))
                 raise
-
 
             # Publish the outcome before using the response to advance the run.
             await publisher.publish_llm_outcome(operation_context, started_at, response)
@@ -476,16 +476,6 @@ class Agent:
                         return response
 
                     state.research.evaluation_feedback = evaluation_result
-
-            unsummarized_tokens = self.token_estimator.estimate_input_items_tokens(state.research.get_unsummarized_items())
-
-            # Compress older research when another tool-enabled invocation remains.
-            if (iteration < execution_limit and state.research.unsummarized_items and self.execution_policy.should_summary_context(state.execution, unsummarized_tokens)):
-
-                next_context = self._build_research_context(state, repetition_detected, iteration + 1 == execution_limit,after_compression=True)
-                remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
-                await self._trigger_summarization(state, next_context, tools, remaining_budget, publisher)
-
 
         self.logger.warning("Agent reached its iteration limit of %d", execution_limit)
 
@@ -870,15 +860,18 @@ class Agent:
     """
     Evaluate the latest generated report and record its outcome, timing, and token usage.
     """
-    async def _trigger_evaluation(
-        self,
-        state: AgentState,
-        publisher: PublisherService,
-    ) -> EvaluationResult | None:
+    async def _trigger_evaluation(self, state: AgentState, publisher: PublisherService,) -> EvaluationResult | None:
 
+        # Get the last artifact generated for the session
         artifact_content = state.research.latest_artifact_content
         
         if artifact_content is None or (state.execution.evaluation_count >= self.evaluation_config.max_evaluations):
+            return None
+
+        remaining_budget = self.execution_policy.get_remaining_execution_budget(state.execution)
+
+        if remaining_budget <= 0:
+            self.logger.warning("Skipping evaluation due to insufficient execution budget." )
             return None
 
         # Use one operation ID for the evaluation start and outcome.
@@ -902,7 +895,7 @@ class Agent:
 
         try:
 
-            outcome = await self.evaluation_service.evaluate_research_result(evaluation_context)
+            outcome = await self.evaluation_service.evaluate_research_result(evaluation_context, remaining_budget)
 
             if outcome is None:
                 # Close the started step when the evaluation cannot fit within its input budget.
@@ -914,16 +907,11 @@ class Agent:
 
             evaluation_result, evaluation_response = outcome
 
-            state.execution.execution_times.llm_execution_time += (
-                evaluation_response.execution_time
-            )
+            state.execution.execution_times.llm_execution_time += (evaluation_response.execution_time)
 
             # Record usage even when the evaluator returns an invalid response.
             if evaluation_response.usage is not None:
-
-                state.execution.accumulate_usage(
-                    evaluation_response.usage
-                )
+                state.execution.accumulate_usage(evaluation_response.usage)
 
             self.execution_policy.validate_token_budget(state.execution)
 
@@ -943,12 +931,7 @@ class Agent:
 
             return evaluation_result
 
-        except (
-            LLMConnectionError,
-            LLMRateLimitError,
-            LLMProviderError,
-        ) as exc:
-
+        except (LLMConnectionError, LLMRateLimitError, LLMProviderError) as exc:
             await publisher.publish_llm_error(operation_context, started_at, perf_counter() - start_time, self._get_llm_error_code(exc), step_type=ExecutionStepType.EVALUATION)
 
             return None
@@ -998,8 +981,7 @@ class Agent:
         )
 
     """
-    Apply the adaptive batch output budget while preserving
-    the original tool results for internal processing.
+    Apply the adaptive batch output budget while preserving the original tool results for internal processing.
     """
     def _apply_tool_batch_budget(self, results: list[ToolResult],) -> dict[str, ToolResult]:
 
@@ -1051,3 +1033,53 @@ class Agent:
             )
 
         return allocated_results
+
+    """
+    Evaluate whether the upcoming invocation requires context
+    compression. Preserve recent iterations unless they are
+    oversized or the execution is under budget pressure.
+    """
+    async def _maybe_compress_context(
+        self,
+        state: AgentState,
+        repetition_detected: bool,
+        last_execution_iteration: bool,
+        tools: list[FunctionToolParam],
+        remaining_budget: int,
+        available_output_tokens: int,
+        publisher: PublisherService,
+    ) -> None:
+
+        research = state.research
+
+        # Check if we reached the context compression threshold
+        if state.execution.context_compressions >= self.agent_config.max_context_compressions:
+            return
+
+        # Check if we have enough room to compress
+        budget_pressure = available_output_tokens < self.agent_config.min_output_tokens
+
+        recent_items: ResponseInputParam = [
+            item
+            for iteration_items in research.recent_iterations
+            for item in iteration_items
+        ]
+
+        # Count the recent iteration items tokens
+        recent_tokens = self.token_estimator.estimate_input_items_tokens(recent_items)
+
+        # Release protected context when it is exceptionally large
+        # or no older context is available for recovery compression.
+        if (recent_tokens >= self.agent_config.context_compression_threshold or (budget_pressure and not research.unsummarized_items)):
+            while research.recent_iterations:
+                research.release_oldest_iteration()
+
+        unsummarized_tokens = self.token_estimator.estimate_input_items_tokens(research.unsummarized_items)
+
+        if not self.execution_policy.should_summary_context(state.execution, unsummarized_tokens, budget_pressure):
+            return
+
+        # Estimate the upcoming invocation using the compressed context.
+        next_context = self._build_research_context(state, repetition_detected, last_execution_iteration, after_compression=True)
+
+        await self._trigger_summarization(state, next_context, tools, remaining_budget, publisher)
