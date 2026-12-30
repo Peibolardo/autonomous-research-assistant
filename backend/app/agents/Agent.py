@@ -37,6 +37,7 @@ from app.exceptions.custom_exceptions.LLMExceptions import (
     LLMProviderError,
     LLMRateLimitError,
 )
+from app.exceptions.custom_exceptions.ToolsExceptions import ToolExecutionError
 from app.infraestructure.EvaluationService import EvaluationService
 from app.infraestructure.PublisherService import PublisherService
 from app.infraestructure.SummaryService import SummaryService
@@ -390,6 +391,7 @@ class Agent:
                     for tool_call in batch.allowed_calls
                 }
 
+                # Execute the batch and get the results
                 executed_results = await tool_batch_executor.execute_batch(
                     batch.allowed_calls, self.agent_config.max_concurrent_tool_calls, operation_contexts,  publisher, self.agent_config.max_tool_output_tokens
                 )
@@ -400,6 +402,9 @@ class Agent:
                     state.execution.execution_times.tools_execution_time += (
                         perf_counter() - batch_start
                     )
+
+            # Allocate the batch output budget before adding tool results to the model context.
+            context_results = self._apply_tool_batch_budget(executed_results)
 
             # Register tools into the tool count
             for tool_call in batch.allowed_calls:
@@ -433,8 +438,10 @@ class Agent:
 
                 state.execution.register_tool_execution(metric)
 
+                # Keep the execution result for metrics and evidence.
+                context_result = context_results.get(tool_call.call_id, result)
                 # Keep each tool result with the output items from this iteration.
-                iteration_items.append(ToolMappers.map_tool_result(result))
+                iteration_items.append(ToolMappers.map_tool_result(context_result))
 
                 state.research.evidence.extend(ToolMappers.map_research_evidence(result))
 
@@ -989,3 +996,58 @@ class Agent:
             "Prioritize relevant, high-value tool calls and avoid redundant operations. "
             "Preserve sufficient resources to complete the requested research deliverable."
         )
+
+    """
+    Apply the adaptive batch output budget while preserving
+    the original tool results for internal processing.
+    """
+    def _apply_tool_batch_budget(self, results: list[ToolResult],) -> dict[str, ToolResult]:
+
+        # Allocate from the token counts after the per-tool limit has been applied.
+        output_sizes = {
+            result.call_id: result.output_tokens
+            for result in results
+            if result.success
+        }
+
+        # Get the token allocations for each result
+        allocations = self.execution_policy.allocate_tool_output_budget(output_sizes)
+
+        allocated_results: dict[str, ToolResult] = {}
+
+        for result in results:
+
+            # Failed tools do not contribute successful output content.
+            if not result.success or result.output is None:
+                allocated_results[result.call_id] = result
+                continue
+
+            allocated_tokens = allocations[result.call_id]
+
+            # Preserve results that already fit within their allocation.
+            if result.output_tokens <= allocated_tokens:
+                allocated_results[result.call_id] = result
+                continue
+
+            try:
+                # Shrink the output to the call's share of the batch budget.
+                truncated_output = ToolUtils.truncate_tool_output(result.output, allocated_tokens, self.token_estimator)
+
+            except ToolExecutionError:
+                # Preserve the successful execution outcome when its
+                # structured output cannot safely fit in the context.
+                truncated_output = ""
+
+            # Create a bounded representation without modifying the
+            # original execution result.
+            allocated_results[result.call_id] = result.model_copy(
+                update={
+                    "output": truncated_output,
+                    "output_tokens": self.token_estimator.count_tokens(
+                        truncated_output
+                    ),
+                    "truncated": True,
+                }
+            )
+
+        return allocated_results

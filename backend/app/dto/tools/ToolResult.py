@@ -17,6 +17,10 @@ class ToolResult(BaseModel):
     truncated: bool = False
     metadata: BaseModel | None = Field(default=None, exclude=True)
 
+    # Count the raw tool output and the text carried by this result, respectively.
+    original_output_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+
     execution_time: float | None = None
 
     """

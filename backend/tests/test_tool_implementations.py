@@ -43,6 +43,8 @@ def test_calculator_returns_text(tool_executor: ToolExecutor) -> None:
         name="calculator",
         success=True,
         output="17.0",
+        original_output_tokens=tool_executor.estimator.count_tokens("17.0"),
+        output_tokens=tool_executor.estimator.count_tokens("17.0"),
         execution_time=result.execution_time,
     )
 
