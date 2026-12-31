@@ -109,9 +109,7 @@ class EvaluationService:
     Fit the report and evidence within the model and evaluation limits.
     Include the execution and session summaries when there is budget left.
     """
-    def _build_evaluation_input(
-        self, evaluation_context: EvaluationContext, input_budget: int,
-    ) -> ResponseInputParam | None:
+    def _build_evaluation_input(self, evaluation_context: EvaluationContext, input_budget: int) -> ResponseInputParam | None:
 
         evidence_supported: list[ResearchEvidence] = []
         evidence_tokens_count = 0
@@ -189,10 +187,7 @@ class EvaluationService:
     Serialize the evaluation context into the input format
     expected by the LLM.
     """
-    def _serialize_evaluation_context(
-        self,
-        evaluation_context: EvaluationContext,
-    ) -> ResponseInputParam:
+    def _serialize_evaluation_context(self, evaluation_context: EvaluationContext) -> ResponseInputParam:
 
         return [
             {

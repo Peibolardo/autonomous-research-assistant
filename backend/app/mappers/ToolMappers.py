@@ -104,9 +104,7 @@ class ToolMappers:
     Convert successful web fetches and search snippets to evidence for evaluation.
     """
     @staticmethod
-    def map_research_evidence(
-        result: ToolResult,
-    ) -> list[ResearchEvidence]:
+    def map_research_evidence(result: ToolResult) -> list[ResearchEvidence]:
 
         if not result.success or result.output is None:
             return []
