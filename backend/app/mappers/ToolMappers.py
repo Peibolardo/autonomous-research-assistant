@@ -81,10 +81,7 @@ class ToolMappers:
     Recover the saved document ID and original Markdown from a successful tool call.
     """
     @staticmethod
-    def map_generated_document(
-        tool_call: ToolCall,
-        result: ToolResult,
-    ) -> tuple[str, str] | None:
+    def map_generated_document(tool_call: ToolCall, result: ToolResult) -> tuple[str, str] | None:
 
         if not result.success or result.output is None:
             return None

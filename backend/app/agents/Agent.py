@@ -442,6 +442,7 @@ class Agent:
                 # Keep the latest generated report for evaluation.
                 document = ToolMappers.map_generated_document(tool_call, result)
 
+                # Check if a document was generated
                 if document is not None:
 
                     document_id, content = document
@@ -456,12 +457,14 @@ class Agent:
             # Store the completed iteration before checking the active context size.
             state.research.register_iteration(iteration_items, self.agent_config.recent_iterations_to_preserve)
 
+            # Trigger the evaluator if we got a document
             if artifact_generated:
 
                 evaluation_result = await self._trigger_evaluation(state, publisher)
 
                 if evaluation_result is not None:
 
+                    # Return if we pass the evaluator
                     if (evaluation_result.passed and evaluation_result.score >= self.evaluation_config.acceptance_threshold):
 
                         state.execution.status = AgentStatus.COMPLETED
@@ -876,7 +879,7 @@ class Agent:
     """
     Evaluate the latest generated report and record its outcome, timing, and token usage.
     """
-    async def _trigger_evaluation(self, state: AgentState, publisher: PublisherService,) -> EvaluationResult | None:
+    async def _trigger_evaluation(self, state: AgentState, publisher: PublisherService) -> EvaluationResult | None:
 
         # Get the last artifact generated for the session
         artifact_content = state.research.latest_artifact_content
@@ -910,7 +913,7 @@ class Agent:
         )
 
         try:
-
+            # Evalaute the document based on the context given
             outcome = await self.evaluation_service.evaluate_research_result(evaluation_context, remaining_budget)
 
             if outcome is None:
@@ -943,7 +946,7 @@ class Agent:
 
             state.execution.evaluation_executions.append(evaluation_result)
 
-            await publisher.publish_evaluation_completed(operation_context, started_at, evaluation_response, evaluation_result,)
+            await publisher.publish_evaluation_completed(operation_context, started_at, evaluation_response, evaluation_result)
 
             return evaluation_result
 
@@ -1011,7 +1014,7 @@ class Agent:
     """
     Apply the adaptive batch output budget while preserving the original tool results for internal processing.
     """
-    def _apply_tool_batch_budget(self, results: list[ToolResult],) -> dict[str, ToolResult]:
+    def _apply_tool_batch_budget(self, results: list[ToolResult]) -> dict[str, ToolResult]:
 
         # Allocate from the token counts after the per-tool limit has been applied.
         output_sizes = {
@@ -1068,7 +1071,6 @@ class Agent:
     oversized or the execution is under budget pressure.
     """
     async def _maybe_compress_context(
-
         self,
         state: AgentState,
         repetition_detected: bool,
