@@ -228,5 +228,7 @@ __marimo__/
 
 /backend/eventflow.md
 
+/backend/experiments
+
 # Frontend dependencies
 /frontend/node_modules/
